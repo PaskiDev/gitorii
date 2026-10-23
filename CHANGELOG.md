@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-10-23
+
 ### Added
 - torii-lib: `GitRepo::log_entries(skip, limit)` and `GitRepo::file_diff(path, side)`
   (module `core_read`) return history pages and per-file diffs as plain data, with no
