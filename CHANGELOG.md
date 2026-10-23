@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - torii-lib: `GitRepo::log_entries(skip, limit)` and `GitRepo::file_diff(path, side)`
   (module `core_read`) return history pages and per-file diffs as plain data, with no
   `git2` types and nothing printed, for the GUI and the IDE.
+- torii-lib: `GitRepo::tag_entries`, `GitRepo::integration` (the merge, rebase or
+  cherry-pick in progress and its conflicted files), `SnapshotManager::snapshots` and
+  `GitRepo::remote_rename` return data for the same callers. The conflict types
+  (`Side`, `OpKind`, `ConflictFile`, `Resolution`, `IntegrateOutcome`) are serializable.
+- torii-lib: module `core_integrate` finishes an integration in progress without a
+  terminal: `resolve_conflicts`, `integration_continue`, `integration_abort`.
+- torii-lib: module `workspace::clone` holds the clone helpers the CLI and the TUI
+  shared by copy (URL detection, platform URLs, destination, SSH preference).
+
+### Changed
+- `torii snapshot list` shows the newest snapshot first.
 
 ### Fixed
 - `torii save <file>` on a tracked file deleted from the work tree now stages the

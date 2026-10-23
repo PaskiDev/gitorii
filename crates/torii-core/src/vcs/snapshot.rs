@@ -412,36 +412,43 @@ impl SnapshotManager {
         Ok(())
     }
 
+    /// Every snapshot with metadata, newest first. A directory without
+    /// `metadata.json` is a snapshot that failed halfway and is left out.
+    pub fn snapshots(&self) -> Result<Vec<SnapshotMetadata>> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&self.snapshots_dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let metadata_path = entry.path().join("metadata.json");
+            if metadata_path.exists() {
+                out.push(serde_json::from_str(&fs::read_to_string(metadata_path)?)?);
+            }
+        }
+        out.sort_by_key(|m: &SnapshotMetadata| std::cmp::Reverse(m.timestamp));
+        Ok(out)
+    }
+
     /// List all snapshots
     pub fn list_snapshots(&self) -> Result<()> {
-        let entries = fs::read_dir(&self.snapshots_dir)?;
-
         println!("📸 Snapshots:");
         println!();
 
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
-                let metadata_path = entry.path().join("metadata.json");
-                if metadata_path.exists() {
-                    let metadata_json = fs::read_to_string(metadata_path)?;
-                    let metadata: SnapshotMetadata = serde_json::from_str(&metadata_json)?;
+        for metadata in self.snapshots()? {
+            let name_str = metadata
+                .name
+                .as_ref()
+                .map(|n| format!(" ({})", n))
+                .unwrap_or_default();
 
-                    let name_str = metadata
-                        .name
-                        .as_ref()
-                        .map(|n| format!(" ({})", n))
-                        .unwrap_or_default();
-
-                    println!(
-                        "  {} - {}{}",
-                        metadata.id,
-                        metadata.timestamp.format("%Y-%m-%d %H:%M:%S"),
-                        name_str
-                    );
-                    println!("    Branch: {}", metadata.branch);
-                }
-            }
+            println!(
+                "  {} - {}{}",
+                metadata.id,
+                metadata.timestamp.format("%Y-%m-%d %H:%M:%S"),
+                name_str
+            );
+            println!("    Branch: {}", metadata.branch);
         }
 
         Ok(())
@@ -960,6 +967,20 @@ mod snapshot_location_tests {
         let tree = repo.find_tree(tree_oid).unwrap();
         repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
             .unwrap();
+    }
+
+    #[test]
+    fn snapshots_lists_newest_first_and_skips_partial_ones() {
+        let tmp = TempDir::new().unwrap();
+        init_repo(tmp.path());
+        let mgr = SnapshotManager::new(tmp.path()).unwrap();
+        let first = mgr.create_snapshot(Some("first")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let second = mgr.create_snapshot(Some("second")).unwrap();
+        fs::create_dir_all(mgr.snapshots_dir.join("partial")).unwrap();
+
+        let ids: Vec<String> = mgr.snapshots().unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, [second, first]);
     }
 
     #[test]

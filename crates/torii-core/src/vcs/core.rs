@@ -860,6 +860,14 @@ impl GitRepo {
         Ok(())
     }
 
+    /// Rename a remote alias, its remote-tracking branches with it. Returns
+    /// the fetch refspecs git could not rewrite (non-default ones), which the
+    /// caller should show: they still name the old alias.
+    pub fn remote_rename(&self, name: &str, new_name: &str) -> Result<Vec<String>> {
+        let problems = self.repo.remote_rename(name, new_name)?;
+        Ok(problems.iter().flatten().map(String::from).collect())
+    }
+
     /// Drop a remote alias (does not touch the platform side).
     pub fn remote_delete(&self, name: &str) -> Result<()> {
         self.repo.remote_delete(name)?;

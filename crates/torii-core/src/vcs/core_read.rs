@@ -1,4 +1,5 @@
-//! Read-only domain API: history and per-file diffs as plain data.
+//! Read-only domain API: history, per-file diffs, tags and the state of an
+//! integration in progress, as plain data.
 //!
 //! Same contract as [`GitRepo::status`]: no `git2` types cross the boundary
 //! and nothing is printed, so the GUI and the IDE can render the result.
@@ -6,7 +7,8 @@
 
 use crate::core::GitRepo;
 use crate::error::Result;
-use git2::{DiffFormat, DiffOptions, Sort};
+use crate::vcs::conflict::{self, ConflictFile, OpKind};
+use git2::{DiffFormat, DiffOptions, RepositoryState, Sort};
 
 /// Lines past this are dropped from a [`FileDiff`]: a generated or minified
 /// file must not hand the caller megabytes to render.
@@ -52,6 +54,27 @@ pub struct FileDiff {
     /// More than [`MAX_DIFF_LINES`] lines; the rest were dropped.
     pub truncated: bool,
     pub lines: Vec<DiffLine>,
+}
+
+/// One tag, with the commit it marks.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TagEntry {
+    pub name: String,
+    /// The annotation's message; `None` for a lightweight tag.
+    pub message: Option<String>,
+    pub short_id: String,
+    /// First line of the tagged commit's message.
+    pub summary: String,
+    /// Commit time as seconds since the Unix epoch.
+    pub time: i64,
+}
+
+/// A merge, rebase or cherry-pick left in progress, and the files it still
+/// has in conflict.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Integration {
+    pub op: OpKind,
+    pub conflicts: Vec<ConflictFile>,
 }
 
 impl GitRepo {
@@ -141,6 +164,50 @@ impl GitRepo {
             Err(e) => Err(e.into()),
         }
     }
+
+    /// Every tag that peels to a commit, newest commit first. A tag on a
+    /// tree or blob has no place in a history list and is left out.
+    pub fn tag_entries(&self) -> Result<Vec<TagEntry>> {
+        let mut out = Vec::new();
+        for name in self.repo.tag_names(None)?.iter().flatten() {
+            let obj = self.repo.revparse_single(&format!("refs/tags/{name}"))?;
+            let message = obj
+                .as_tag()
+                .and_then(|t| t.message())
+                .map(|m| m.trim_end().to_string());
+            let Ok(commit) = obj.peel_to_commit() else {
+                continue;
+            };
+            let id = commit.id().to_string();
+            out.push(TagEntry {
+                name: name.to_string(),
+                message,
+                short_id: id[..7].to_string(),
+                summary: commit.summary().unwrap_or("").to_string(),
+                time: commit.time().seconds(),
+            });
+        }
+        out.sort_by_key(|t| std::cmp::Reverse(t.time));
+        Ok(out)
+    }
+
+    /// The merge, rebase or cherry-pick in progress, if any. Other states
+    /// (revert, bisect, mailbox apply) are not integrations torii starts.
+    pub fn integration(&self) -> Result<Option<Integration>> {
+        let op = match self.repo.state() {
+            RepositoryState::Merge => OpKind::Merge,
+            RepositoryState::Rebase
+            | RepositoryState::RebaseInteractive
+            | RepositoryState::RebaseMerge
+            | RepositoryState::ApplyMailboxOrRebase => OpKind::Rebase,
+            RepositoryState::CherryPick | RepositoryState::CherryPickSequence => OpKind::CherryPick,
+            _ => return Ok(None),
+        };
+        Ok(Some(Integration {
+            op,
+            conflicts: conflict::list_conflicts(&self.repo)?,
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -168,6 +235,38 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let raw = git2::Repository::init(tmp.path()).unwrap();
         (tmp, raw)
+    }
+
+    #[test]
+    fn tag_entries_carry_the_annotation_and_the_commit() {
+        let (tmp, raw) = fresh();
+        fs::write(tmp.path().join("a.txt"), "one\n").unwrap();
+        commit_all(&raw, "first");
+        let head = raw.head().unwrap().peel_to_commit().unwrap();
+        let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+        raw.tag("v1", head.as_object(), &sig, "release one\n", false)
+            .unwrap();
+        raw.tag_lightweight("light", head.as_object(), false)
+            .unwrap();
+
+        let repo = GitRepo::open(tmp.path()).unwrap();
+        let tags = repo.tag_entries().unwrap();
+        let v1 = tags.iter().find(|t| t.name == "v1").unwrap();
+        assert_eq!(v1.message.as_deref(), Some("release one"));
+        assert_eq!(v1.summary, "first");
+        let light = tags.iter().find(|t| t.name == "light").unwrap();
+        assert!(light.message.is_none());
+    }
+
+    #[test]
+    fn remote_rename_moves_the_alias() {
+        let (tmp, raw) = fresh();
+        raw.remote("origin", "https://example.invalid/r.git")
+            .unwrap();
+        let repo = GitRepo::open(tmp.path()).unwrap();
+        assert!(repo.remote_rename("origin", "upstream").unwrap().is_empty());
+        assert!(!repo.remote_exists("origin"));
+        assert!(repo.remote_exists("upstream"));
     }
 
     #[test]

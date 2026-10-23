@@ -11,13 +11,15 @@ use anyhow::{Context, Result};
 use git2::build::CheckoutBuilder;
 use git2::{IndexEntry, Repository};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Side {
     Local,
     Remote,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum OpKind {
     Merge,
     Rebase,
@@ -35,7 +37,7 @@ impl OpKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ConflictFile {
     pub path: String,
     /// false: resolved by taking the whole file from one side.
@@ -48,7 +50,8 @@ pub struct ConflictContext {
     pub remote_label: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Resolution {
     All(Side),
     PerFile(Vec<(String, Side)>),
@@ -66,7 +69,8 @@ pub trait ConflictResolver {
 }
 
 /// Result of merge / rebase / cherry-pick when a resolver may be asked.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum IntegrateOutcome {
     Done,
     /// This many files are still conflicted; the operation is left in progress.
