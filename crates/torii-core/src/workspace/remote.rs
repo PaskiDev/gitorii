@@ -492,81 +492,48 @@ impl PlatformClient for GitLabClient {
             body["description"] = serde_json::json!(desc);
         }
 
-        // GitLab: groups/subgroups need a numeric namespace_id. Resolve the
-        // path → id via the groups API. Personal projects omit it.
+        // GitLab wants a numeric namespace_id for anything but the token
+        // owner's default namespace. `/namespaces/{path}` resolves groups,
+        // subgroups and users alike; a user's own id is NOT its namespace id,
+        // and sending it fails with "organization_id for nil".
         let client = reqwest::blocking::Client::new();
         if let Some(ns) = namespace {
-            // GitLab namespaces can be groups (org-style) OR users (personal).
-            // Try /groups/{ns} first; on 404 fall back to /users?username={ns}
-            // because groups/<username> always 404s.
-            let ns_encoded = crate::url::encode(ns);
-            let group_url = format!("{}/groups/{}", self.base_url, ns_encoded);
-            let group_resp = client
-                .get(&group_url)
+            let ns_url = format!("{}/namespaces/{}", self.base_url, crate::url::encode(ns));
+            let ns_resp = client
+                .get(&ns_url)
                 .header("Authorization", format!("Bearer {}", token))
                 .send()
                 .map_err(|e| ToriiError::Network {
                     provider: "gitlab".into(),
-                    message: format!("group lookup failed: {}", e),
+                    message: format!("namespace lookup failed: {}", e),
                 })?;
 
-            let ns_id = if group_resp.status().is_success() {
-                let group: serde_json::Value =
-                    group_resp
-                        .json()
-                        .map_err(|e| ToriiError::MalformedResponse {
-                            provider: "gitlab".into(),
-                            message: format!("GitLab group parse: {}", e),
-                        })?;
-                group["id"]
-                    .as_i64()
-                    .ok_or_else(|| ToriiError::MalformedResponse {
-                        provider: "gitlab".into(),
-                        message: format!("GitLab group `{}` returned no id", ns),
-                    })?
-            } else if group_resp.status().as_u16() == 404 {
-                // Try as a user. /users?username=… returns an array.
-                let user_url = format!("{}/users?username={}", self.base_url, ns_encoded);
-                let user_resp = client
-                    .get(&user_url)
-                    .header("Authorization", format!("Bearer {}", token))
-                    .send()
-                    .map_err(|e| ToriiError::Network {
-                        provider: "gitlab".into(),
-                        message: format!("user lookup failed: {}", e),
-                    })?;
-                if !user_resp.status().is_success() {
-                    return Err(ToriiError::MalformedResponse {
-                        provider: "gitlab".into(),
-                        message: format!("namespace `{}` is neither a group nor a user", ns),
-                    });
-                }
-                let users: serde_json::Value =
-                    user_resp
-                        .json()
-                        .map_err(|e| ToriiError::MalformedResponse {
-                            provider: "gitlab".into(),
-                            message: format!("GitLab user parse: {}", e),
-                        })?;
-                let user = users.as_array().and_then(|a| a.first()).ok_or_else(|| {
-                    ToriiError::Usage(format!("GitLab namespace `{}` not found", ns))
-                })?;
-                user["namespace_id"]
-                    .as_i64()
-                    .or_else(|| user["id"].as_i64())
-                    .ok_or_else(|| ToriiError::MalformedResponse {
-                        provider: "gitlab".into(),
-                        message: format!("GitLab user `{}` returned no namespace_id", ns),
-                    })?
-            } else {
-                let group_status = group_resp.status().as_u16();
-                let err = group_resp.text().unwrap_or_default();
+            let status = ns_resp.status().as_u16();
+            if status == 404 {
+                return Err(ToriiError::Usage(format!(
+                    "GitLab namespace `{}` not found, or your token cannot create projects in it",
+                    ns
+                )));
+            }
+            if !ns_resp.status().is_success() {
+                let err = ns_resp.text().unwrap_or_default();
                 return Err(ToriiError::PlatformApi {
                     provider: "gitlab".into(),
-                    status: group_status,
+                    status,
                     message: format!("namespace `{}` lookup failed: {}", ns, err),
                 });
-            };
+            }
+            let found: serde_json::Value =
+                ns_resp.json().map_err(|e| ToriiError::MalformedResponse {
+                    provider: "gitlab".into(),
+                    message: format!("GitLab namespace parse: {}", e),
+                })?;
+            let ns_id = found["id"]
+                .as_i64()
+                .ok_or_else(|| ToriiError::MalformedResponse {
+                    provider: "gitlab".into(),
+                    message: format!("GitLab namespace `{}` returned no id", ns),
+                })?;
             body["namespace_id"] = serde_json::json!(ns_id);
         }
 
@@ -2216,6 +2183,81 @@ fn radicle_repos_from_ls(json: &serde_json::Value) -> Result<Vec<RemoteRepo>> {
 mod tests {
     use super::*;
     use httpmock::prelude::*;
+
+    fn gitlab(server: &MockServer) -> GitLabClient {
+        GitLabClient::new(Some("test-token".into()), Some(server.base_url()))
+    }
+
+    #[test]
+    fn gitlab_create_in_user_namespace_sends_its_namespace_id() {
+        let server = MockServer::start();
+        // A user's namespace id (77) differs from the user's id: only the
+        // namespaces API gives the right one.
+        let lookup = server.mock(|when, then| {
+            when.method(GET)
+                .path("/namespaces/me")
+                .header("Authorization", "Bearer test-token");
+            then.status(200)
+                .json_body(serde_json::json!({ "id": 77, "kind": "user", "path": "me" }));
+        });
+        let create = server.mock(|when, then| {
+            when.method(POST)
+                .path("/projects")
+                .json_body_includes(r#"{ "namespace_id": 77 }"#);
+            then.status(201).json_body(serde_json::json!({
+                "name": "proj",
+                "ssh_url_to_repo": "git@gitlab.com:me/proj.git",
+                "http_url_to_repo": "https://gitlab.com/me/proj.git",
+                "web_url": "https://gitlab.com/me/proj",
+            }));
+        });
+        gitlab(&server)
+            .create_repo("proj", None, Visibility::Private, Some("me"))
+            .unwrap();
+        lookup.assert();
+        create.assert();
+    }
+
+    #[test]
+    fn gitlab_create_in_subgroup_encodes_the_path() {
+        let server = MockServer::start();
+        let lookup = server.mock(|when, then| {
+            when.method(GET).path("/namespaces/acme%2Fweb");
+            then.status(200)
+                .json_body(serde_json::json!({ "id": 9, "kind": "group" }));
+        });
+        let create = server.mock(|when, then| {
+            when.method(POST)
+                .path("/projects")
+                .json_body_includes(r#"{ "namespace_id": 9 }"#);
+            then.status(201)
+                .json_body(serde_json::json!({ "name": "api" }));
+        });
+        gitlab(&server)
+            .create_repo("api", None, Visibility::Private, Some("acme/web"))
+            .unwrap();
+        lookup.assert();
+        create.assert();
+    }
+
+    #[test]
+    fn gitlab_create_in_unknown_namespace_never_posts() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/namespaces/ghost");
+            then.status(404);
+        });
+        let create = server.mock(|when, then| {
+            when.method(POST).path("/projects");
+            then.status(201);
+        });
+        let err = gitlab(&server)
+            .create_repo("proj", None, Visibility::Private, Some("ghost"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not found"), "{err}");
+        create.assert_calls(0);
+    }
 
     fn gitea_repo_json() -> serde_json::Value {
         serde_json::json!({
