@@ -7,6 +7,9 @@
 //! destination — and hand it to the same worker.
 
 use super::*;
+use torii_lib::workspace::clone as shared;
+
+pub use torii_lib::workspace::clone::CLONE_PLATFORMS;
 
 /// One repository as the list shows it.
 pub struct CloneRepo {
@@ -174,27 +177,6 @@ impl CloneState {
     }
 }
 
-/// The git hosts the view offers, in a fixed order so the menu does not
-/// reshuffle under the cursor.
-///
-/// `cargo` is in `auth::PROVIDERS` but is a package registry, not a
-/// place repositories are cloned from, so it is not here. Nothing here
-/// predicts *which* hosts can list repositories: that lives in the core
-/// clients, and a second copy of it in the UI would be the one that
-/// goes stale. A host with no listing answers with its own "not yet
-/// wired" message, which the view shows over the URL box.
-pub const CLONE_PLATFORMS: &[&str] = &[
-    "github",
-    "gitlab",
-    "codeberg",
-    "forgejo",
-    "gitea",
-    "bitbucket",
-    "sourcehut",
-    "azure",
-    "radicle",
-];
-
 impl App {
     /// Entering the view: pick a host, then go and ask it.
     pub fn load_clone_enter(&mut self) {
@@ -209,7 +191,7 @@ impl App {
 
         self.clone_view.focus = CloneFocus::List;
         let cfg = crate::config::ToriiConfig::load_global().unwrap_or_default();
-        self.clone_view.ssh = clone_prefers_ssh(&cfg);
+        self.clone_view.ssh = shared::prefers_ssh(&cfg);
         self.clone_view.base_dir = cfg.clone.base_dir.clone();
 
         // Land on a host this machine can actually ask, rather than on
@@ -245,14 +227,7 @@ impl App {
     }
 
     pub fn clone_platform_has_token(&self, platform: &str) -> bool {
-        // The local node is the auth. Asking for a token would skip
-        // the listing that `rad ls` already has.
-        if platform == "radicle" {
-            return true;
-        }
-        crate::auth::resolve_token(platform, &self.repo_path)
-            .value
-            .is_some()
+        shared::platform_has_token(platform, &self.repo_path)
     }
 
     /// The dropdown's rows: every host, and whether there is a token for
@@ -303,7 +278,7 @@ impl App {
         self.clone_view.repos = repos
             .into_iter()
             .map(|r| CloneRepo {
-                slug: clone_slug(&r.url, &r.name),
+                slug: shared::slug(&r.url, &r.name),
                 description: r.description,
                 private: !matches!(r.visibility, crate::remote::Visibility::Public),
                 ssh_url: r.ssh_url,
@@ -373,7 +348,7 @@ impl App {
         }
         let typed = self.clone_view.url_input.trim();
         let name = if !typed.is_empty() {
-            clone_dir_from_url(typed).to_string()
+            shared::dir_from_url(typed).to_string()
         } else {
             match self.clone_view.selected() {
                 Some(r) => r.dir_name().to_string(),
@@ -386,12 +361,7 @@ impl App {
     /// `<clone.base_dir>/<name>`, with `~` expanded. A `.` base gives
     /// `./name`, which is what `git clone` would have done.
     pub fn clone_dest_for(&self, name: &str) -> String {
-        let base = self.clone_view.base_dir.trim();
-        let base = if base.is_empty() { "." } else { base };
-        crate::worktree::expand_tilde(std::path::Path::new(base))
-            .join(name)
-            .to_string_lossy()
-            .into_owned()
+        shared::dest_for(&self.clone_view.base_dir, name)
     }
 
     /// What `Enter` is about to do: the URL to clone and where to put
@@ -411,7 +381,7 @@ impl App {
         }
         let dest = self.clone_view.dest_input.trim();
         let dest = if dest.is_empty() {
-            self.clone_dest_for(clone_dir_from_url(&url))
+            self.clone_dest_for(shared::dir_from_url(&url))
         } else {
             dest.to_string()
         };
@@ -541,44 +511,6 @@ impl App {
             Some(CloneStatus::Starting) | Some(CloneStatus::Working(_))
         )
     }
-}
-
-/// SSH or HTTPS, decided the way `torii clone` decides it: the config
-/// says so, or the presence of a key does.
-pub fn clone_prefers_ssh(cfg: &crate::config::ToriiConfig) -> bool {
-    if cfg.mirror.default_protocol == "https" {
-        false
-    } else {
-        crate::ssh::SshHelper::has_ssh_keys()
-    }
-}
-
-/// The directory name a URL clones into, matching git's own rule.
-pub fn clone_dir_from_url(url: &str) -> &str {
-    url.trim_end_matches('/')
-        .rsplit(['/', ':'])
-        .next()
-        .unwrap_or("repo")
-        .trim_end_matches(".git")
-}
-
-/// `owner/repo` from a repository's web URL, falling back to the API's
-/// own name when the URL is missing or shaped unexpectedly.
-fn clone_slug(url: &str, name: &str) -> String {
-    // Everything after the scheme, or the whole string when there is
-    // none — an scp-like `git@host:owner/repo` has no `://` to cut at.
-    let path = url
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(url)
-        .trim_end_matches('/');
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    // [host, owner, …, repo] — everything after the host, so a GitLab
-    // subgroup keeps its path instead of losing its middle.
-    if segments.len() >= 3 {
-        return segments[1..].join("/");
-    }
-    name.to_string()
 }
 
 #[cfg(test)]
@@ -715,43 +647,6 @@ mod tests {
             "a clone was started onto a path that already exists"
         );
         assert!(app.clone_view.error.is_some());
-    }
-
-    #[test]
-    fn a_slug_is_everything_after_the_host() {
-        assert_eq!(
-            clone_slug("https://github.com/torvalds/linux", "linux"),
-            "torvalds/linux"
-        );
-        // A GitLab subgroup is part of the path, not noise to drop.
-        assert_eq!(
-            clone_slug("https://gitlab.com/group/sub/api", "api"),
-            "group/sub/api"
-        );
-        // Nothing usable in the URL — the API's own name stands in.
-        assert_eq!(clone_slug("", "lonely"), "lonely");
-        assert_eq!(clone_slug("https://codeberg.org/", "lonely"), "lonely");
-    }
-
-    #[test]
-    fn the_directory_comes_off_the_end_of_the_url() {
-        assert_eq!(clone_dir_from_url("https://github.com/u/repo.git"), "repo");
-        assert_eq!(clone_dir_from_url("https://github.com/u/repo"), "repo");
-        assert_eq!(clone_dir_from_url("git@github.com:u/repo.git"), "repo");
-        assert_eq!(clone_dir_from_url("/tmp/source.git"), "source");
-        assert_eq!(clone_dir_from_url("https://github.com/u/repo/"), "repo");
-        assert_eq!(
-            clone_dir_from_url("rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5"),
-            "z3gqcJUoA1n9HaHKufZs5FCSGazv5"
-        );
-    }
-
-    #[test]
-    fn a_radicle_slug_is_the_project_name() {
-        assert_eq!(
-            clone_slug("rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5", "heartwood"),
-            "heartwood"
-        );
     }
 
     #[test]

@@ -238,20 +238,8 @@ fn resolve_target_path(
     Ok(base.join(leaf))
 }
 
-pub(crate) fn expand_tilde(p: &Path) -> PathBuf {
-    let s = p.to_string_lossy();
-    if let Some(stripped) = s.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
-            return home.join(stripped);
-        }
-    }
-    if s == "~" {
-        if let Some(home) = dirs::home_dir() {
-            return home;
-        }
-    }
-    p.to_path_buf()
-}
+// Shared with `clone.base_dir`, which honours `~` the same way.
+pub(crate) use torii_lib::workspace::clone::expand_tilde;
 
 /// Replace `/` (the only legal-but-problematic char in branch names) with
 /// `-` for use in filesystem paths and libgit2 worktree names.
