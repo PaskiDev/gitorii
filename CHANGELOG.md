@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `torii remote create gitlab <user>/<repo>` with your own username failed with
   `undefined method 'organization_id' for nil`: the user's id was sent as its namespace
   id. Namespaces (users, groups, subgroups) now resolve through `/namespaces/{path}`.
+- TUI branch view: local branches always come before remote ones, so `j`/`k` walk the
+  rows in the order they are drawn. libgit2 lists loose refs before packed ones, which
+  could put a remote branch first and made the view's tests depend on the repository.
 
 ## [0.17.2] - 2026-10-22
 

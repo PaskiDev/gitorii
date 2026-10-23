@@ -72,6 +72,10 @@ impl App {
                 is_remote,
             });
         }
+        // libgit2 mixes the two kinds (loose refs before packed ones); the
+        // view draws locals then remotes, and j/k walk this vector, so it
+        // must be in that same order.
+        self.branch_view.branches.sort_by_key(|b| b.is_remote);
         self.branch_view.idx = self
             .branch_view
             .branches
@@ -115,5 +119,51 @@ impl App {
             .map(|(i, _)| i)
             .collect();
         self.branch_view.idx = self.branch_view.filtered.first().copied().unwrap_or(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// libgit2 lists loose refs before packed ones: a packed local branch
+    /// comes after a loose remote one unless the view sorts them.
+    #[test]
+    fn locals_come_before_remotes_whatever_git_lists_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = Repository::init(tmp.path()).unwrap();
+        let sig = git2::Signature::now("T", "t@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        let oid = repo
+            .commit(Some("refs/heads/main"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        repo.reference("refs/remotes/origin/main", oid, true, "test")
+            .unwrap();
+
+        // Pack the local branch by hand, as `git pack-refs` would.
+        let git = repo.path();
+        std::fs::write(git.join("packed-refs"), format!("{oid} refs/heads/main\n")).unwrap();
+        std::fs::remove_file(git.join("refs/heads/main")).unwrap();
+        let listed: Vec<bool> = repo
+            .branches(None)
+            .unwrap()
+            .flatten()
+            .map(|(_, t)| t == git2::BranchType::Remote)
+            .collect();
+        assert_eq!(listed, [true, false], "the fixture lists the remote first");
+
+        let mut app = App::test_blank();
+        app.repo_path = tmp.path().to_string_lossy().into_owned();
+        app.load_branches();
+        let names: Vec<&str> = app
+            .branch_view
+            .branches
+            .iter()
+            .map(|b| b.name.as_str())
+            .collect();
+        assert_eq!(names, ["main", "origin/main"]);
+        assert_eq!(app.branch_view.idx, 0, "the current branch stays selected");
     }
 }
