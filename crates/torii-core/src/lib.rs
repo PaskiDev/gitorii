@@ -58,6 +58,7 @@ pub use platforms::variable;
 pub use vcs::commit_scan;
 pub use vcs::core;
 pub use vcs::core_extensions;
+pub use vcs::core_read;
 pub use vcs::core_tag;
 pub use vcs::history_filter;
 pub use vcs::history_reauthor;

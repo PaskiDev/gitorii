@@ -173,8 +173,18 @@ impl GitRepo {
                 .map(|wd| wd.join(trimmed_path).is_dir())
                 .unwrap_or_else(|| trimmed_path.is_dir());
 
+            // Tracked but gone from the work tree: stage the removal, as
+            // `git add <deleted>` does. `add_path` needs the file on disk.
+            // `symlink_metadata` so a dangling symlink still counts as present.
+            let gone = self
+                .repo
+                .workdir()
+                .is_some_and(|wd| wd.join(trimmed_path).symlink_metadata().is_err());
+
             if is_dir || as_str.ends_with('/') {
                 index.add_all([trimmed].iter(), git2::IndexAddOption::DEFAULT, None)?;
+            } else if gone && index.get_path(trimmed_path, 0).is_some() {
+                index.remove_path(trimmed_path)?;
             } else {
                 index.add_path(trimmed_path)?;
             }
@@ -1358,6 +1368,46 @@ mod add_all_tests {
             ".torii/* must not be staged by add_all, got: {:?}",
             staged
         );
+    }
+}
+
+#[cfg(test)]
+mod add_deleted_tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    /// Repo with `a.txt` committed, then deleted from the work tree.
+    fn repo_with_deleted_file() -> (TempDir, GitRepo) {
+        let tmp = TempDir::new().unwrap();
+        let raw = git2::Repository::init(tmp.path()).unwrap();
+        fs::write(tmp.path().join("a.txt"), "one\n").unwrap();
+        let mut index = raw.index().unwrap();
+        index.add_path(Path::new("a.txt")).unwrap();
+        index.write().unwrap();
+        let tree = raw.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = Signature::now("Test", "test@example.com").unwrap();
+        raw.commit(Some("HEAD"), &sig, &sig, "first", &tree, &[])
+            .unwrap();
+        fs::remove_file(tmp.path().join("a.txt")).unwrap();
+        let gitorii = GitRepo::open(tmp.path()).unwrap();
+        (tmp, gitorii)
+    }
+
+    #[test]
+    fn add_stages_a_deleted_tracked_file_as_removal() {
+        let (_tmp, gitorii) = repo_with_deleted_file();
+        gitorii.add(&["a.txt"]).unwrap();
+        let status = gitorii.status().unwrap();
+        assert_eq!(status.staged.len(), 1);
+        assert_eq!(status.staged[0].kind, ChangeKind::Deleted);
+        assert!(status.unstaged.is_empty());
+    }
+
+    #[test]
+    fn add_of_a_path_that_never_existed_still_fails() {
+        let (_tmp, gitorii) = repo_with_deleted_file();
+        assert!(gitorii.add(&["missing.txt"]).is_err());
     }
 }
 

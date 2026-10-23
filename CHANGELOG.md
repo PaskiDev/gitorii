@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- torii-lib: `GitRepo::log_entries(skip, limit)` and `GitRepo::file_diff(path, side)`
+  (module `core_read`) return history pages and per-file diffs as plain data, with no
+  `git2` types and nothing printed, for the GUI and the IDE.
+
+### Fixed
+- `torii save <file>` on a tracked file deleted from the work tree now stages the
+  removal, like `git add <deleted>`, instead of failing in `Index::add_path`.
+
 ## [0.17.2] - 2026-10-22
 
 ### Changed
