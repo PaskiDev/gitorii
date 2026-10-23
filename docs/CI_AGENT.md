@@ -187,8 +187,6 @@ Not planned, with reasons, so this does not get re-litigated:
   descend from Azure DevOps, negotiate an encrypted session, and carry no
   compatibility promise for third-party agents.
 - **Bitbucket** ships its runner as a container image, not a specification.
-- **Radicle** is a different architecture — a broker pushes to adapters,
-  there is no queue to poll.
 - **SourceHut has no runners at all.** Jobs are submitted as a manifest to
   its build API. If torii ever drives sourcehut CI it will be as a client of
   that API, and it belongs in the ROADMAP that way rather than as a silent

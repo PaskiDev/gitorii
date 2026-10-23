@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `torii snapshot list` shows the newest snapshot first.
 
+### Removed
+- Radicle support, in the CLI, the TUI and torii-lib: `torii clone radicle …` and
+  `rad:` URLs, the `pr` / `issue` / `pipeline` / `release` / `remote` clients for
+  `rad://` remotes, and the `torii_lib::radicle` module that drove the `rad` binary.
+  A `rad://` remote is no longer detected as a platform; `radicle` as a platform name
+  fails with the usual unsupported-platform error.
+  Radicle has had unpatched CVEs since 2026-09-23 with no fix announced, and torii will
+  not keep a path that drives it. If you used it, review or remove the `rad` binary and
+  stop its node (`rad node stop`).
+
 ### Fixed
 - `torii save <file>` on a tracked file deleted from the work tree now stages the
   removal, like `git add <deleted>`, instead of failing in `Index::add_path`.

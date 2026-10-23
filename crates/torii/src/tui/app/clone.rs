@@ -427,13 +427,7 @@ impl App {
         std::thread::spawn(move || {
             use std::sync::atomic::Ordering;
 
-            let result = if crate::radicle::is_radicle_url(&url) {
-                crate::radicle::rad_clone_cancelable(
-                    &url,
-                    Some(dest.as_str()),
-                    Some(cancel.as_ref()),
-                )
-            } else {
+            let result = {
                 // libgit2 reports far faster than a terminal can be redrawn.
                 // The floor is the same 100 ms the CLI's printing sink uses,
                 // and the last report of each phase is let through whatever
@@ -650,10 +644,8 @@ mod tests {
     }
 
     #[test]
-    fn radicle_needs_no_token_and_is_on_the_menu() {
-        assert!(CLONE_PLATFORMS.contains(&"radicle"));
-        let app = App::test_blank();
-        assert!(app.clone_platform_has_token("radicle"));
+    fn radicle_is_not_on_the_menu() {
+        assert!(!CLONE_PLATFORMS.contains(&"radicle"));
     }
 
     #[test]

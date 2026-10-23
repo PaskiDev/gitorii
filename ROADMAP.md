@@ -103,7 +103,6 @@ Right now `torii remote visibility` only works on GitHub and GitLab. Wire the sa
 - Bitbucket Cloud (`PUT /2.0/repositories/{ws}/{repo}` with `is_private: true|false`)
 - Sourcehut (PUT on `meta.sr.ht` GraphQL or REST shape, depending on what's stable)
 - Azure DevOps: visibility is a *project*-level setting on Azure, not per-repo — surface a clear error pointing the user at the project settings
-- Radicle: peer-to-peer, no central visibility — clear error
 
 ### v0.8.0 — `platforms.toml` + `torii ci configure`
 - `~/.config/torii/platforms.toml` — user-declared platform hosts (self-hosted Gitea, self-hosted Sourcehut, Bitbucket Data Center). URL → platform mapping is currently hardcoded; this opens it up
@@ -172,7 +171,7 @@ Torii covers the control plane *above* the runners (pipelines / jobs / releases)
 
 `torii runner serve` polls a forge and runs the job, speaking that forge's own agent protocol — no `gitlab-runner` or `act_runner` installed beside it. The design, and the GitLab wire protocol pinned against both ends of it, is in [docs/CI_AGENT.md](docs/CI_AGENT.md). GitLab first because its protocol is documented and stable, then Gitea/Forgejo/Codeberg, whose `act_runner` speaks open gRPC over Connect and gives three forges for one implementation.
 
-Not planned, and the reason for each, so it does not get re-argued: GitHub and Azure are reverse engineering against a moving target with no third-party compatibility promise; Bitbucket ships its runner as an image rather than a specification; Radicle brokers to adapters instead of exposing a queue to poll.
+Not planned, and the reason for each, so it does not get re-argued: GitHub and Azure are reverse engineering against a moving target with no third-party compatibility promise; Bitbucket ships its runner as an image rather than a specification.
 
 **SourceHut has no runners at all** — builds are submitted as a manifest to its build API. Any torii support for sourcehut CI is a client of that API, not an agent. Noting it here because a list of five supported forges quietly implies otherwise.
 

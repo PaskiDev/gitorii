@@ -20,7 +20,6 @@ use super::bitbucket::BitbucketReleaseClient;
 use super::gitea::GiteaReleaseClient;
 use super::github::GitHubReleaseClient;
 use super::gitlab::GitLabReleaseClient;
-use super::radicle::RadicleReleaseClient;
 use super::sourcehut::SourcehutReleaseClient;
 use crate::error::{Result, ToriiError};
 use serde::{Deserialize, Serialize};
@@ -71,10 +70,9 @@ pub fn get_release_client(platform: &str) -> Result<Box<dyn ReleaseClient>> {
         "gitlab"    => Ok(Box::new(GitLabReleaseClient::new()?)),
         "gitea"     => Ok(Box::new(GiteaReleaseClient::new()?)),
         "sourcehut" => Ok(Box::new(SourcehutReleaseClient::new()?)),
-        "radicle"   => Ok(Box::new(RadicleReleaseClient::new()?)),
         "bitbucket" => Ok(Box::new(BitbucketReleaseClient::new()?)),
         "azure"     => Ok(Box::new(AzureReleaseClient::new()?)),
-        other => Err(ToriiError::Unsupported(format!("Unsupported platform: {}. Supported: github, gitlab, gitea, sourcehut, radicle, bitbucket, azure", other))),
+        other => Err(ToriiError::Unsupported(format!("Unsupported platform: {}. Supported: github, gitlab, gitea, sourcehut, bitbucket, azure", other))),
     }
 }
 

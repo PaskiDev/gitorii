@@ -2,7 +2,7 @@
 //!
 //! Everything the CLI, the TUI and the IDE share lives here: VCS
 //! operations over the object database, platform clients
-//! (GitHub / GitLab / Gitea / Sourcehut / Radicle / Bitbucket / Azure),
+//! (GitHub / GitLab / Gitea / Sourcehut / Bitbucket / Azure),
 //! multi-repo workspaces, mirrors, config, auth and versioning helpers.
 //!
 //! ## API tiers
@@ -19,10 +19,10 @@
 // ── Top-level modules (organised by concern) ─────────────────────────────────
 //
 // Each subdir owns one slice of the codebase:
-//   - platforms/ : github/gitlab/gitea/sourcehut/radicle clients
+//   - platforms/ : github/gitlab/gitea/sourcehut/bitbucket/azure clients
 //   - vcs/       : libgit2 wrappers around the object database
 //   - workspace/ : remote, mirror, multi-repo orchestration
-//   - util/      : config, auth, URL parsing, HTTP/SSH/gpg/radicle helpers
+//   - util/      : config, auth, URL parsing, HTTP/SSH/gpg helpers
 //   - cloud/     : gitorii.com cloud (api key, sync)
 //   - transport/ : libgit2 transport plumbing
 //   - versioning/: SemVer + conventional commits helpers
@@ -86,7 +86,6 @@ pub use util::graph;
 pub use util::hooks;
 pub use util::http;
 pub use util::oauth;
-pub use util::radicle;
 pub use util::ssh;
 pub use util::toriignore;
 pub use util::updater;

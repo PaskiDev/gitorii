@@ -3,7 +3,6 @@ use super::bitbucket::BitbucketIssueClient;
 use super::gitea::GiteaIssueClient;
 use super::github::GitHubIssueClient;
 use super::gitlab::GitLabIssueClient;
-use super::radicle::RadicleIssueClient;
 use super::sourcehut::SourcehutIssueClient;
 use crate::error::{Result, ToriiError};
 use serde::{Deserialize, Serialize};
@@ -43,9 +42,8 @@ pub fn get_issue_client(platform: &str) -> Result<Box<dyn IssueClient>> {
         "gitlab"    => Ok(Box::new(GitLabIssueClient::new()?)),
         "gitea"     => Ok(Box::new(GiteaIssueClient::new()?)),
         "sourcehut" => Ok(Box::new(SourcehutIssueClient::new()?)),
-        "radicle"   => Ok(Box::new(RadicleIssueClient::new()?)),
         "bitbucket" => Ok(Box::new(BitbucketIssueClient::new()?)),
         "azure"     => Ok(Box::new(AzureIssueClient::new()?)),
-        other => Err(ToriiError::Unsupported(format!("Unsupported platform: {}. Supported: github, gitlab, gitea, sourcehut, radicle, bitbucket, azure", other))),
+        other => Err(ToriiError::Unsupported(format!("Unsupported platform: {}. Supported: github, gitlab, gitea, sourcehut, bitbucket, azure", other))),
     }
 }

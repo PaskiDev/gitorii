@@ -30,7 +30,7 @@ pub use torii_lib::{mirror, remote};
 
 // util/
 pub use torii_lib::{
-    auth, config, duration, gpg, graph, hooks, http, oauth, radicle, ssh, toriignore, updater, url,
+    auth, config, duration, gpg, graph, hooks, http, oauth, ssh, toriignore, updater, url,
 };
 
 // cmd/ (binary-local)

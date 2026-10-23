@@ -26,17 +26,11 @@ pub const CLONE_PLATFORMS: &[&str] = &[
     "bitbucket",
     "sourcehut",
     "azure",
-    "radicle",
 ];
 
 /// Whether `platform` can be asked for its repositories from here.
 /// `repo_path` is where a per-repo token would be looked up.
 pub fn platform_has_token<P: AsRef<Path>>(platform: &str, repo_path: P) -> bool {
-    // The local node is the auth. Asking for a token would skip the
-    // listing that `rad ls` already has.
-    if platform == "radicle" {
-        return true;
-    }
     crate::auth::resolve_token(platform, repo_path)
         .value
         .is_some()
@@ -124,7 +118,6 @@ pub fn expand_tilde(p: &Path) -> PathBuf {
 ///   /absolute/path/to/repo            (Unix abs)
 ///   ./relative/path  ../sibling       (relative explicit)
 ///   C:\… or C:/…                      (Windows abs)
-///   rad:z…  rad://z…                  (Radicle RID; cloned with `rad`)
 pub fn looks_like_clone_url(s: &str) -> bool {
     // Explicit scheme — anything before `://` and at least one alphanum.
     if let Some(idx) = s.find("://") {
@@ -165,11 +158,6 @@ pub fn looks_like_clone_url(s: &str) -> bool {
                 }
             }
         }
-    }
-    // Radicle URN (`rad:z…`). No `://`, so the scheme check above
-    // misses it; libgit2 cannot clone it either.
-    if crate::radicle::is_radicle_url(s) {
-        return true;
     }
     false
 }
@@ -275,7 +263,7 @@ fn clone_url_with(
     forgejo_host: &str,
 ) -> Result<String> {
     let user_repo = user_repo.trim().trim_matches('/');
-    if !matches!(platform, "sourcehut" | "azure" | "radicle") {
+    if !matches!(platform, "sourcehut" | "azure") {
         owner_and_repo(user_repo)?;
     }
     match platform {
@@ -303,9 +291,8 @@ fn clone_url_with(
                 ))
             }
         }
-        "radicle" => crate::radicle::normalize_rid(user_repo),
         _ => Err(ToriiError::Usage(format!(
-            "Unknown platform '{platform}'. Supported: github, gitlab, codeberg, bitbucket, gitea, forgejo, sourcehut, azure, radicle"
+            "Unknown platform '{platform}'. Supported: github, gitlab, codeberg, bitbucket, gitea, forgejo, sourcehut, azure"
         ))),
     }
 }
@@ -343,8 +330,6 @@ mod tests {
             "https://git.sr.ht/~user/repo",
             "git@ssh.dev.azure.com:v3/org/proj/repo",
             "https://dev.azure.com/org/proj/_git/repo",
-            "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5",
-            "rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5",
         ] {
             assert!(looks_like_clone_url(s), "should be URL-like: {s}");
         }
@@ -362,7 +347,6 @@ mod tests {
             "forgejo",
             "sourcehut",
             "azure",
-            "radicle",
         ] {
             assert!(!looks_like_clone_url(s), "should be shorthand: {s}");
         }
@@ -462,14 +446,6 @@ mod tests {
             clone_url_with("gitea", "u/r", false, "git.example.com", "codeberg.org").unwrap(),
             "https://git.example.com/u/r.git"
         );
-        assert_eq!(
-            url("radicle", "z3gqcJUoA1n9HaHKufZs5FCSGazv5", true),
-            "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5"
-        );
-        assert_eq!(
-            url("radicle", "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5", false),
-            "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5"
-        );
         // Spaces and slashes around a pasted slug do not reach the URL.
         assert_eq!(url("github", " u/r/ ", false), "https://github.com/u/r.git");
         let err = clone_url_with("nope", "u/r", true, "gitea.com", "codeberg.org")
@@ -477,7 +453,6 @@ mod tests {
             .to_string();
         assert!(err.contains("sourcehut"), "{err}");
         assert!(err.contains("azure"), "{err}");
-        assert!(err.contains("radicle"), "{err}");
     }
 
     #[test]
@@ -497,24 +472,12 @@ mod tests {
     }
 
     #[test]
-    fn a_radicle_slug_is_the_project_name() {
-        assert_eq!(
-            slug("rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5", "heartwood"),
-            "heartwood"
-        );
-    }
-
-    #[test]
     fn the_directory_comes_off_the_end_of_the_url() {
         assert_eq!(dir_from_url("https://github.com/u/repo.git"), "repo");
         assert_eq!(dir_from_url("https://github.com/u/repo"), "repo");
         assert_eq!(dir_from_url("git@github.com:u/repo.git"), "repo");
         assert_eq!(dir_from_url("/tmp/source.git"), "source");
         assert_eq!(dir_from_url("https://github.com/u/repo/"), "repo");
-        assert_eq!(
-            dir_from_url("rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5"),
-            "z3gqcJUoA1n9HaHKufZs5FCSGazv5"
-        );
     }
 
     #[test]
@@ -547,9 +510,16 @@ mod tests {
     }
 
     #[test]
-    fn radicle_needs_no_token_and_is_on_the_menu() {
-        assert!(CLONE_PLATFORMS.contains(&"radicle"));
-        assert!(platform_has_token("radicle", "."));
+    fn radicle_is_no_longer_a_clone_platform() {
+        assert!(!CLONE_PLATFORMS.contains(&"radicle"));
+        assert!(clone_url_with(
+            "radicle",
+            "z3gqcJUoA1n9HaHKufZs5FCSGazv5",
+            false,
+            "gitea.com",
+            "codeberg.org"
+        )
+        .is_err());
     }
 
     #[test]

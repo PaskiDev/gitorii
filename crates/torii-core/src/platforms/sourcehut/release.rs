@@ -40,11 +40,3 @@ impl ReleaseClient for SourcehutReleaseClient {
 // ============================================================================
 // Factory
 // ============================================================================
-
-// ============================================================================
-// Radicle (peer-to-peer, no native release object)
-// ============================================================================
-//
-// Radicle has no Release-page concept — same as Sourcehut. Annotated
-// tags travel via the gossip protocol; binary distribution happens off
-// the network (project's own website, IPFS, etc.).

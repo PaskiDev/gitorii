@@ -1,6 +1,6 @@
 //! Platform-side surfaces: pull requests, issues, CI pipelines, releases
 //! and package registries across GitHub / GitLab / Gitea (Codeberg /
-//! Forgejo) / Sourcehut / Radicle.
+//! Forgejo) / Sourcehut / Bitbucket / Azure DevOps.
 //!
 //! Each module owns one trait (e.g. [`pr::PrClient`]) and one factory
 //! (e.g. [`pr::get_pr_client`]). The factory dispatches on the platform
@@ -24,5 +24,4 @@ pub mod bitbucket;
 pub mod gitea;
 pub mod github;
 pub mod gitlab;
-pub mod radicle;
 pub mod sourcehut;

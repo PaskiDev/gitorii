@@ -3,7 +3,6 @@ use super::bitbucket::BitbucketPipelineClient;
 use super::gitea::GiteaPipelineClient;
 use super::github::GitHubPipelineClient;
 use super::gitlab::GitLabPipelineClient;
-use super::radicle::RadiclePipelineClient;
 use super::sourcehut::SourcehutPipelineClient;
 use crate::error::{Result, ToriiError};
 use chrono::{DateTime, Duration, Utc};
@@ -126,10 +125,9 @@ pub fn get_pipeline_client_with_base_url(
         "gitlab"    => Ok(Box::new(GitLabPipelineClient::new_with_base_url(base_url)?)),
         "gitea"     => Ok(Box::new(GiteaPipelineClient::new()?)),
         "sourcehut" => Ok(Box::new(SourcehutPipelineClient::new()?)),
-        "radicle"   => Ok(Box::new(RadiclePipelineClient::new()?)),
         "bitbucket" => Ok(Box::new(BitbucketPipelineClient::new()?)),
         "azure"     => Ok(Box::new(AzurePipelineClient::new()?)),
-        other => Err(ToriiError::Unsupported(format!("Unsupported platform: {}. Supported: github, gitlab, gitea, sourcehut, radicle, bitbucket, azure", other))),
+        other => Err(ToriiError::Unsupported(format!("Unsupported platform: {}. Supported: github, gitlab, gitea, sourcehut, bitbucket, azure", other))),
     }
 }
 

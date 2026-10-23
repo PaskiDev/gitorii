@@ -141,14 +141,6 @@ fn parse_sourcehut_issue(json: &serde_json::Value) -> Result<Issue> {
     })
 }
 
-// ── Radicle (peer-to-peer, via `rad` CLI) ────────────────────────────────────
-//
-// Radicle stores issues in special refs inside the project itself —
-// no central server. We drive the `rad issue` subcommand directly.
-// owner/repo args from the URL parser hold the RID and (empty) repo
-// part; `rad` resolves the project from the current working dir's
-// `.git` config, so we don't need to pass the RID per call.
-
 #[cfg(test)]
 mod tests {
     use super::*;

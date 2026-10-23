@@ -70,11 +70,7 @@ pub(crate) fn run(
         None
     };
     let target_dir = directory.as_deref().or(positional_dest);
-    if crate::radicle::is_radicle_url(&url) {
-        crate::radicle::rad_clone(&url, target_dir)?;
-    } else {
-        GitRepo::clone_repo(&url, target_dir)?;
-    }
+    GitRepo::clone_repo(&url, target_dir)?;
 
     let dir_name = target_dir.unwrap_or_else(|| {
         url.split('/')

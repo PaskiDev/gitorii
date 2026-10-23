@@ -68,8 +68,6 @@ pub fn get_package_client(platform: &str) -> Result<Box<dyn PackageClient>> {
              For binary assets, use Releases (see `torii release`).".to_string())),
         "sourcehut" => Err(ToriiError::Unsupported("Sourcehut has no Package Registry concept. Binaries are distributed via the \
              project's own homepage or builds.sr.ht's `triggers` (uploaded externally).".to_string())),
-        "radicle"   => Err(ToriiError::Unsupported("Radicle is peer-to-peer and has no central package registry. \
-             Distribute binaries via the project's own channel or mirror to a registry host.".to_string())),
         "bitbucket" => Err(ToriiError::Unsupported("Bitbucket Cloud has no Package Registry. Binary distribution happens via the \
              Downloads tab (flat file list) or external hosting.".to_string())),
         "azure"     => Err(ToriiError::Unsupported("Azure Artifacts exists but lives at the organisation level (feeds), not per-repo. \

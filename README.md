@@ -19,7 +19,7 @@ and a self-hosted platform registry — all from one binary called `torii`.
   views for commits, log, branches, tags, PRs, issues, CI pipelines,
   worktrees, submodules, runners, auth, config.
 - **Multi-platform native**: GitHub, GitLab, Codeberg / Gitea / Forgejo,
-  Bitbucket, sourcehut, Radicle, Azure DevOps. Mirror a repo across
+  Bitbucket, sourcehut, Azure DevOps. Mirror a repo across
   several at once.
 - **Self-hosted first-class** (0.8+): `~/.config/torii/platforms.toml`
   declares your self-hosted GitLab / Gitea / Forgejo / GitHub Enterprise /

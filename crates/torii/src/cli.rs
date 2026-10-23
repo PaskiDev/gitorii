@@ -489,12 +489,9 @@ enum Commands {
   torii clone git@github.com:user/repo.git        Clone via SSH URL
   torii clone sourcehut ~user/repo
   torii clone azure org/project/repo
-  torii clone radicle rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5
-  torii clone rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5
 
-Supported platforms: github, gitlab, codeberg, bitbucket, gitea, forgejo, sourcehut, azure, radicle
+Supported platforms: github, gitlab, codeberg, bitbucket, gitea, forgejo, sourcehut, azure
 Self-hosted Gitea / Forgejo: GITEA_URL / FORGEJO_URL set the host.
-Radicle is `rad clone` (binary on PATH); not libgit2.
 
 Protocol is auto-detected: SSH if keys are configured, HTTPS otherwise.
 Override with --protocol or set default: torii config set mirror.default_protocol https
@@ -749,12 +746,11 @@ Set the persistent token once with:
   torii remote info github owner myrepo               Show repo details
   torii remote list github                            List all your GitHub repos
 
-Supported platforms: github, gitlab, codeberg, gitea, forgejo, bitbucket, sourcehut, azure, radicle
+Supported platforms: github, gitlab, codeberg, gitea, forgejo, bitbucket, sourcehut, azure
 
 Visibility availability:
   github, gitlab, codeberg, gitea, forgejo, bitbucket, sourcehut — fully wired (0.7.19+)
-  azure   — visibility is per-project on Azure DevOps, not per-repo. Error directs to the project settings.
-  radicle — peer-to-peer; reachability is governed by seeding, not by a flag. Error directs to `rad node`.")]
+  azure   — visibility is per-project on Azure DevOps, not per-repo. Error directs to the project settings.")]
     Remote {
         #[command(subcommand)]
         action: RemoteCommands,

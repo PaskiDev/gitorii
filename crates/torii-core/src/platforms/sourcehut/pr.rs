@@ -49,12 +49,3 @@ impl PrClient for SourcehutPrClient {
         pr.head.clone()
     }
 }
-
-// ============================================================================
-// Radicle (peer-to-peer, via `rad patch` CLI)
-// ============================================================================
-//
-// Radicle calls "pull requests" *patches*. They're stored as refs
-// inside the project's collaborative space (`refs/cobs/xyz.radicle.patch`)
-// and synchronised peer-to-peer. There is no HTTP API; everything goes
-// through the local `rad` binary.

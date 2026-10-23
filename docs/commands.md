@@ -454,7 +454,6 @@ per-invocation override.
 ```bash
 torii clone github <user>/<repo>        # clone with platform shorthand
 torii clone sourcehut ~user/repo        # sourcehut; azure is org/project/repo
-torii clone radicle rad:z…              # rad clone; rad must be on PATH
 torii clone https://...                 # clone with full URL
 torii clone github <user>/<repo> -d dir # clone into specific directory
 torii config check-ssh                  # verify SSH key setup

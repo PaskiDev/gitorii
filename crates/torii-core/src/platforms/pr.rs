@@ -9,7 +9,6 @@ pub use super::gitea::pr::{gitea_base_url, resolve_gitea_token};
 use super::gitea::GiteaPrClient;
 use super::github::GitHubPrClient;
 use super::gitlab::GitLabPrClient;
-use super::radicle::RadiclePrClient;
 use super::sourcehut::SourcehutPrClient;
 
 // ============================================================================
@@ -89,10 +88,9 @@ pub fn get_pr_client(platform: &str) -> Result<Box<dyn PrClient>> {
         "gitlab"    => Ok(Box::new(GitLabPrClient::new()?)),
         "gitea"     => Ok(Box::new(GiteaPrClient::new()?)),
         "sourcehut" => Ok(Box::new(SourcehutPrClient::new()?)),
-        "radicle"   => Ok(Box::new(RadiclePrClient::new()?)),
         "bitbucket" => Ok(Box::new(BitbucketPrClient::new()?)),
         "azure"     => Ok(Box::new(AzurePrClient::new()?)),
-        other => Err(ToriiError::Unsupported(format!("Unsupported platform: {}. Supported: github, gitlab, gitea, sourcehut, radicle, bitbucket, azure", other))),
+        other => Err(ToriiError::Unsupported(format!("Unsupported platform: {}. Supported: github, gitlab, gitea, sourcehut, bitbucket, azure", other))),
     }
 }
 
@@ -212,9 +210,6 @@ pub fn detect_platform_from_remote_named(
     // in 0.8.0); for now they fall through to None.
     // 0.7.15: git.sr.ht detected as "sourcehut" — issues + builds
     // supported, PR / release / package have no equivalent there.
-    // 0.7.16: rad:// URLs detected as "radicle" — fully peer-to-peer,
-    // all ops drive the local `rad` CLI. owner is the RID; repo is
-    // unused (Radicle is per-project, not per-repo-within-org).
     // 0.7.17: bitbucket.org detected as "bitbucket". Bitbucket Cloud
     // only — self-hosted Bitbucket Data Center has a different URL
     // shape and API surface, falls through to None for now.
@@ -231,8 +226,6 @@ pub fn detect_platform_from_remote_named(
         "gitea"
     } else if url.contains("git.sr.ht") {
         "sourcehut"
-    } else if url.starts_with("rad://") || url.starts_with("rad@") {
-        "radicle"
     } else if url.contains("bitbucket.org") {
         "bitbucket"
     } else if url.contains("dev.azure.com") || url.contains(".visualstudio.com") {
@@ -271,21 +264,6 @@ pub fn detect_platform_from_remote_named(
         }
         return None;
     };
-
-    // Radicle URLs are `rad://<seed-host>/<RID>` — there's no
-    // owner/repo split, the RID identifies the project globally. We
-    // shove the RID into `owner` and leave `repo` empty so callers
-    // have a non-empty key to work with.
-    if platform == "radicle" {
-        let rid = url
-            .trim_start_matches("rad://")
-            .trim_start_matches("rad@")
-            .split('/')
-            .next_back()?
-            .trim_end_matches(".git")
-            .to_string();
-        return Some((platform.to_string(), rid, String::new()));
-    }
 
     // Azure DevOps URL shapes:
     //   HTTPS modern:  https://dev.azure.com/{org}/{project}/_git/{repo}
