@@ -207,12 +207,33 @@ impl MirrorManager {
         // error) we haven't yet polluted mirrors.json. Then persist the
         // config; if THAT fails (disk full, perms), roll the remote back
         // so disk state matches mirrors.json.
+        //
+        // A remote of that name already pointing at the mirror's URL — the
+        // usual case for a primary, whose `origin` came from the clone or
+        // `torii remote create` — is adopted as is, and never removed.
         let repo = GitRepo::open(&self.repo_path)?;
-        self.add_git_remote(&repo, &remote_name, &url)?;
+        let created = match existing_remote_url(&repo, &remote_name)? {
+            Some(existing) if same_remote_url(&existing, &url) => false,
+            Some(existing) => {
+                return Err(ToriiError::Mirror(format!(
+                    "remote '{remote_name}' already exists and points to {existing}, not {url}. \
+                     Change it with `git remote set-url {remote_name} {url}` or remove it first."
+                )));
+            }
+            None => {
+                self.add_git_remote(&repo, &remote_name, &url)?;
+                true
+            }
+        };
 
         config.mirrors.push(mirror);
         if let Err(e) = self.save_config(&config) {
-            let _ = repo.repository().remote_delete(&remote_name);
+            if created {
+                // Best effort: the save error is the one worth reporting.
+                if let Err(rollback) = repo.repository().remote_delete(&remote_name) {
+                    eprintln!("⚠️  Could not remove remote '{remote_name}' again: {rollback}");
+                }
+            }
             return Err(e);
         }
 
@@ -621,5 +642,89 @@ impl MirrorManager {
         }
 
         Ok(())
+    }
+}
+
+/// The URL of remote `name`, or `None` when there is no such remote.
+fn existing_remote_url(repo: &GitRepo, name: &str) -> Result<Option<String>> {
+    match repo.repository().find_remote(name) {
+        Ok(remote) => Ok(Some(remote.url().unwrap_or_default().to_string())),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Same repository, ignoring a trailing `/` or `.git`.
+fn same_remote_url(a: &str, b: &str) -> bool {
+    fn norm(u: &str) -> &str {
+        let u = u.trim_end_matches('/');
+        u.strip_suffix(".git").unwrap_or(u)
+    }
+    norm(a) == norm(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_with_origin(url: Option<&str>) -> (tempfile::TempDir, MirrorManager) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        if let Some(url) = url {
+            repo.remote("origin", url).unwrap();
+        }
+        let mgr = MirrorManager::new(dir.path()).unwrap();
+        (dir, mgr)
+    }
+
+    fn add_primary(mgr: &MirrorManager) -> Result<()> {
+        mgr.add_mirror(
+            "gitlab",
+            AccountType::User,
+            "me",
+            "proj",
+            Protocol::SSH,
+            true,
+        )
+    }
+
+    fn origin_url(dir: &tempfile::TempDir) -> String {
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let remote = repo.find_remote("origin").unwrap();
+        remote.url().unwrap().to_string()
+    }
+
+    #[test]
+    fn primary_adopts_origin_with_the_same_url() {
+        let (dir, mgr) = repo_with_origin(Some("git@gitlab.com:me/proj"));
+        add_primary(&mgr).unwrap();
+        let cfg = mgr.load_config().unwrap();
+        assert_eq!(cfg.mirrors.len(), 1);
+        assert_eq!(cfg.mirrors[0].mirror_type, MirrorType::Primary);
+        assert_eq!(cfg.mirrors[0].name, "origin");
+        // The remote is left exactly as it was.
+        assert_eq!(origin_url(&dir), "git@gitlab.com:me/proj");
+    }
+
+    #[test]
+    fn primary_refuses_origin_pointing_elsewhere() {
+        let (dir, mgr) = repo_with_origin(Some("git@github.com:other/proj.git"));
+        let err = add_primary(&mgr).unwrap_err().to_string();
+        assert!(err.contains("already exists"), "{err}");
+        assert!(mgr.load_config().unwrap().mirrors.is_empty());
+        assert_eq!(origin_url(&dir), "git@github.com:other/proj.git");
+    }
+
+    #[test]
+    fn primary_creates_origin_when_missing() {
+        let (dir, mgr) = repo_with_origin(None);
+        add_primary(&mgr).unwrap();
+        assert_eq!(origin_url(&dir), "git@gitlab.com:me/proj.git");
+    }
+
+    #[test]
+    fn remote_urls_compare_without_trailing_git_or_slash() {
+        assert!(same_remote_url("https://h/o/r.git", "https://h/o/r/"));
+        assert!(!same_remote_url("https://h/o/r.git", "https://h/o/s.git"));
     }
 }

@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `torii save <file>` on a tracked file deleted from the work tree now stages the
   removal, like `git add <deleted>`, instead of failing in `Index::add_path`.
+- `torii mirror add … --primary` in a repository whose `origin` already points at the
+  mirror's URL adopts that remote instead of failing with `remote 'origin' already
+  exists`. An `origin` pointing elsewhere is left alone and the error names both URLs.
 
 ## [0.17.2] - 2026-10-22
 
