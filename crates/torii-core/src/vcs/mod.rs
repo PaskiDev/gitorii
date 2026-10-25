@@ -9,6 +9,7 @@ pub mod conflict;
 pub use conflict::IntegrateOutcome;
 pub mod core;
 pub mod core_extensions;
+pub mod core_files;
 pub mod core_integrate;
 pub mod core_read;
 pub mod core_tag;

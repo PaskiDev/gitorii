@@ -13,8 +13,9 @@
 //! `torii history clean` (GC) is renamed to `torii history gc`; the old
 //! name still works as a deprecated alias.
 
+use crate::core::GitRepo;
+use crate::core_files::CleanOpts;
 use crate::error::{Result, ToriiError};
-use git2::{Repository, Status, StatusOptions};
 use std::path::Path;
 
 #[derive(Debug, Default)]
@@ -30,37 +31,13 @@ pub struct Opts {
 }
 
 pub fn clean(repo_path: &Path, opts: &Opts) -> Result<()> {
-    let repo = Repository::open(repo_path).map_err(ToriiError::Git)?;
-    let workdir = repo
-        .workdir()
-        .ok_or_else(|| ToriiError::RepoState("bare repo".into()))?
-        .to_path_buf();
-
-    let mut so = StatusOptions::new();
-    so.include_untracked(true);
-    so.recurse_untracked_dirs(opts.dirs);
-    so.include_ignored(opts.include_ignored || opts.only_ignored);
-
-    let statuses = repo.statuses(Some(&mut so)).map_err(ToriiError::Git)?;
-
-    let mut targets: Vec<(String, bool)> = Vec::new(); // (path, is_ignored)
-    for entry in statuses.iter() {
-        let st = entry.status();
-        let is_untracked = st.contains(Status::WT_NEW);
-        let is_ignored = st.contains(Status::IGNORED);
-
-        let keep = match (opts.only_ignored, opts.include_ignored) {
-            (true, _) => is_ignored,
-            (false, true) => is_untracked || is_ignored,
-            (false, false) => is_untracked,
-        };
-
-        if keep {
-            if let Some(path) = entry.path() {
-                targets.push((path.to_string(), is_ignored));
-            }
-        }
-    }
+    let repo = GitRepo::open(repo_path)?;
+    let lib_opts = CleanOpts {
+        dirs: opts.dirs,
+        include_ignored: opts.include_ignored,
+        only_ignored: opts.only_ignored,
+    };
+    let targets = repo.clean_targets(&lib_opts)?;
 
     if targets.is_empty() {
         println!("✨ Nothing to clean.");
@@ -73,9 +50,9 @@ pub fn clean(repo_path: &Path, opts: &Opts) -> Result<()> {
         "Would remove"
     };
     println!("🧹 {action}:");
-    for (path, ignored) in &targets {
-        let tag = if *ignored { " (ignored)" } else { "" };
-        println!("  - {path}{tag}");
+    for t in &targets {
+        let tag = if t.ignored { " (ignored)" } else { "" };
+        println!("  - {}{tag}", t.path);
     }
 
     if !opts.force {
@@ -87,41 +64,22 @@ pub fn clean(repo_path: &Path, opts: &Opts) -> Result<()> {
         return Ok(());
     }
 
-    let mut removed = 0usize;
-    let mut errors: Vec<(std::path::PathBuf, std::io::Error)> = Vec::new();
-    for (path, _) in &targets {
-        let abs = workdir.join(path);
-        let meta = std::fs::symlink_metadata(&abs).ok();
-        match meta {
-            Some(m) if m.is_dir() => {
-                if !opts.dirs {
-                    continue; // git's behaviour: dirs need -d
-                }
-                match std::fs::remove_dir_all(&abs) {
-                    Ok(_) => removed += 1,
-                    Err(e) => errors.push((abs, e)),
-                }
-            }
-            Some(_) => match std::fs::remove_file(&abs) {
-                Ok(_) => removed += 1,
-                Err(e) => errors.push((abs, e)),
-            },
-            None => {}
-        }
-    }
+    let out = repo.clean_files(&lib_opts)?;
+    let removed = out.removed.len();
     println!(
         "\n✅ Cleaned {} entr{}.",
         removed,
         if removed == 1 { "y" } else { "ies" }
     );
-    if !errors.is_empty() {
-        eprintln!("\n⚠️  {} path(s) failed to remove:", errors.len());
-        for (p, e) in &errors {
-            eprintln!("   {} — {}", p.display(), e);
+    if !out.failed.is_empty() {
+        eprintln!("\n⚠️  {} path(s) failed to remove:", out.failed.len());
+        for (p, e) in &out.failed {
+            let root = repo.workdir().unwrap_or(repo_path);
+            eprintln!("   {} — {}", root.join(p).display(), e);
         }
         return Err(ToriiError::Fs(format!(
             "clean: {} path(s) failed (see above)",
-            errors.len()
+            out.failed.len()
         )));
     }
     Ok(())

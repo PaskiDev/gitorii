@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   upstream, ahead/behind counts and tip commit (`BranchEntry`).
 - torii-lib: `GitRepo::create_branch_at(name, rev)` creates a branch at any revision
   without switching to it.
+- torii-lib: module `core_files` with `GitRepo::restore_files`, `remove_files`,
+  `move_file`, `clean_targets` and `clean_files`, which return what they did instead
+  of printing it.
+
+### Changed
+- `torii restore`, `rm`, `mv` and `clean` are now thin wrappers over `core_files`;
+  their output is unchanged.
 
 ## [0.18.0] - 2026-10-23
 
