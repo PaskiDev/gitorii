@@ -5,10 +5,12 @@
 //! and nothing is printed, so the GUI and the IDE can render the result.
 //! The printing `log` / `diff` in `core_extensions` stay for the CLI.
 
+use std::collections::HashMap;
+
 use crate::core::GitRepo;
 use crate::error::Result;
 use crate::vcs::conflict::{self, ConflictFile, OpKind};
-use git2::{DiffFormat, DiffOptions, RepositoryState, Sort};
+use git2::{BranchType, Delta, DiffFormat, DiffOptions, RepositoryState, Sort};
 
 /// Lines past this are dropped from a [`FileDiff`]: a generated or minified
 /// file must not hand the caller megabytes to render.
@@ -77,32 +79,301 @@ pub struct Integration {
     pub conflicts: Vec<ConflictFile>,
 }
 
+/// Which commits a history page keeps. Both parts match case-insensitively
+/// as substrings; an empty filter keeps everything.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct LogFilter {
+    /// Matches the whole message, or a prefix of the hash.
+    pub text: Option<String>,
+    /// Matches the author's name or email.
+    pub author: Option<String>,
+    /// Walk from this revision (a branch, tag or hash) instead of HEAD.
+    pub from: Option<String>,
+}
+
+/// How one file changed in a commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileChange {
+    Added,
+    Deleted,
+    Modified,
+    Renamed,
+    Copied,
+    /// File became a symlink or the reverse.
+    Typechange,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CommitFile {
+    pub change: FileChange,
+    /// The path before a rename or copy.
+    pub old_path: Option<String>,
+    pub diff: FileDiff,
+}
+
+/// One commit in full: its whole message and what it changed against its
+/// first parent (the empty tree for a root commit).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CommitDetail {
+    #[serde(flatten)]
+    pub summary: CommitSummary,
+    pub message: String,
+    pub committer: String,
+    pub committer_time: i64,
+    pub parent_ids: Vec<String>,
+    /// Every changed file is listed; past [`MAX_DIFF_LINES`] lines in total
+    /// the later files come without lines and with `truncated` set.
+    pub files: Vec<CommitFile>,
+}
+
+/// One local or remote-tracking branch, with the commit at its tip.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BranchEntry {
+    /// `main` for a local branch, `origin/main` for a remote one.
+    pub name: String,
+    pub remote: bool,
+    pub current: bool,
+    /// The remote-tracking branch a local branch follows.
+    pub upstream: Option<String>,
+    /// Commits ahead of and behind `upstream`.
+    pub ahead_behind: Option<(usize, usize)>,
+    pub short_id: String,
+    pub summary: String,
+    /// Tip commit time as seconds since the Unix epoch.
+    pub time: i64,
+}
+
+fn summarize(commit: &git2::Commit) -> CommitSummary {
+    let id = commit.id().to_string();
+    let author = commit.author();
+    CommitSummary {
+        short_id: id[..7].to_string(),
+        id,
+        summary: commit.summary().unwrap_or("").to_string(),
+        author: author.name().unwrap_or("").to_string(),
+        email: author.email().unwrap_or("").to_string(),
+        time: commit.time().seconds(),
+        parents: commit.parent_count(),
+    }
+}
+
+/// A patch line as a [`DiffLine`]; `None` for file headers and "no newline"
+/// markers, which carry nothing to show.
+fn diff_line(line: &git2::DiffLine) -> Option<DiffLine> {
+    let origin = match line.origin() {
+        '+' | '-' | ' ' => line.origin(),
+        'H' => '@',
+        _ => return None,
+    };
+    Some(DiffLine {
+        origin,
+        old_line: line.old_lineno(),
+        new_line: line.new_lineno(),
+        text: String::from_utf8_lossy(line.content())
+            .trim_end_matches(['\n', '\r'])
+            .to_string(),
+    })
+}
+
+impl LogFilter {
+    fn is_empty(&self) -> bool {
+        let blank = |s: &Option<String>| s.as_deref().is_none_or(|s| s.trim().is_empty());
+        blank(&self.text) && blank(&self.author)
+    }
+
+    fn keeps(&self, commit: &git2::Commit) -> bool {
+        let has = |hay: &str, needle: &str| hay.to_lowercase().contains(needle);
+        if let Some(text) = self.text.as_deref().map(|t| t.trim().to_lowercase()) {
+            if !text.is_empty()
+                && !has(commit.message().unwrap_or(""), &text)
+                && !commit.id().to_string().starts_with(&text)
+            {
+                return false;
+            }
+        }
+        if let Some(who) = self.author.as_deref().map(|a| a.trim().to_lowercase()) {
+            let author = commit.author();
+            if !who.is_empty()
+                && !has(author.name().unwrap_or(""), &who)
+                && !has(author.email().unwrap_or(""), &who)
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 impl GitRepo {
     /// A page of history reachable from HEAD, newest first. An unborn HEAD
     /// (no commits yet) is an empty history, not an error.
     pub fn log_entries(&self, skip: usize, limit: usize) -> Result<Vec<CommitSummary>> {
-        if self.repo.head().is_err() {
-            return Ok(Vec::new());
-        }
+        self.log_matching(skip, limit, &LogFilter::default())
+    }
+
+    /// Like [`log_entries`](Self::log_entries), keeping only the commits
+    /// `filter` matches; `skip` and `limit` count matching commits.
+    pub fn log_matching(
+        &self,
+        skip: usize,
+        limit: usize,
+        filter: &LogFilter,
+    ) -> Result<Vec<CommitSummary>> {
         let mut walk = self.repo.revwalk()?;
         walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
-        walk.push_head()?;
+        match filter.from.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+            Some(from) => walk.push(self.repo.revparse_single(from)?.peel_to_commit()?.id())?,
+            None if self.repo.head().is_err() => return Ok(Vec::new()),
+            None => walk.push_head()?,
+        }
+        let all = filter.is_empty();
         let mut out = Vec::with_capacity(limit);
-        for oid in walk.skip(skip).take(limit) {
+        let mut skipped = 0;
+        for oid in walk {
+            if out.len() >= limit {
+                break;
+            }
             let commit = self.repo.find_commit(oid?)?;
-            let id = commit.id().to_string();
-            let author = commit.author();
-            out.push(CommitSummary {
-                short_id: id[..7].to_string(),
-                id,
-                summary: commit.summary().unwrap_or("").to_string(),
-                author: author.name().unwrap_or("").to_string(),
-                email: author.email().unwrap_or("").to_string(),
-                time: commit.time().seconds(),
-                parents: commit.parent_count(),
-            });
+            if !all && !filter.keeps(&commit) {
+                continue;
+            }
+            if skipped < skip {
+                skipped += 1;
+                continue;
+            }
+            out.push(summarize(&commit));
         }
         Ok(out)
+    }
+
+    /// The commit `id` names (any revision git understands), with its diff.
+    pub fn commit_detail(&self, id: &str) -> Result<CommitDetail> {
+        let commit = self.repo.revparse_single(id)?.peel_to_commit()?;
+        let parent = match commit.parent_count() {
+            0 => None,
+            _ => Some(commit.parent(0)?.tree()?),
+        };
+        let mut diff =
+            self.repo
+                .diff_tree_to_tree(parent.as_ref(), Some(&commit.tree()?), None)?;
+        diff.find_similar(None)?;
+
+        let path_of = |f: git2::DiffFile| f.path().map(|p| p.to_string_lossy().into_owned());
+        let mut files = Vec::new();
+        let mut index = HashMap::new();
+        for delta in diff.deltas() {
+            let change = match delta.status() {
+                Delta::Added => FileChange::Added,
+                Delta::Deleted => FileChange::Deleted,
+                Delta::Renamed => FileChange::Renamed,
+                Delta::Copied => FileChange::Copied,
+                Delta::Typechange => FileChange::Typechange,
+                _ => FileChange::Modified,
+            };
+            let new = path_of(delta.new_file());
+            let old = path_of(delta.old_file());
+            let path = new.clone().or_else(|| old.clone()).unwrap_or_default();
+            let old_path = matches!(change, FileChange::Renamed | FileChange::Copied)
+                .then_some(old)
+                .flatten();
+            index.insert(path.clone(), files.len());
+            files.push(CommitFile {
+                change,
+                old_path,
+                diff: FileDiff {
+                    path,
+                    binary: delta.flags().is_binary(),
+                    truncated: false,
+                    lines: Vec::new(),
+                },
+            });
+        }
+
+        let mut total = 0;
+        diff.print(DiffFormat::Patch, |delta, _hunk, line| {
+            let key = path_of(delta.new_file()).or_else(|| path_of(delta.old_file()));
+            let Some(file) = key.and_then(|k| index.get(&k)).map(|&i| &mut files[i]) else {
+                return true;
+            };
+            if delta.flags().is_binary() {
+                file.diff.binary = true;
+                return true;
+            }
+            let Some(line) = diff_line(&line) else {
+                return true;
+            };
+            // Keep walking past the cap so every later file is marked.
+            if total >= MAX_DIFF_LINES {
+                file.diff.truncated = true;
+                return true;
+            }
+            total += 1;
+            file.diff.lines.push(line);
+            true
+        })?;
+
+        let committer = commit.committer();
+        Ok(CommitDetail {
+            message: commit.message().unwrap_or("").trim_end().to_string(),
+            committer: committer.name().unwrap_or("").to_string(),
+            committer_time: committer.when().seconds(),
+            parent_ids: commit.parent_ids().map(|p| p.to_string()).collect(),
+            summary: summarize(&commit),
+            files,
+        })
+    }
+
+    /// Local branches, then remote-tracking ones, each group newest tip
+    /// first. A remote's symbolic `HEAD` is not a branch and is left out.
+    pub fn branch_entries(&self) -> Result<Vec<BranchEntry>> {
+        let mut local = Vec::new();
+        let mut remote = Vec::new();
+        for item in self.repo.branches(None)? {
+            let (branch, kind) = item?;
+            let Some(name) = branch.name()?.map(str::to_string) else {
+                continue;
+            };
+            let is_remote = kind == BranchType::Remote;
+            if is_remote && name.ends_with("/HEAD") {
+                continue;
+            }
+            let Ok(tip) = branch.get().peel_to_commit() else {
+                continue;
+            };
+            let (upstream, ahead_behind) = match branch.upstream() {
+                Ok(up) if !is_remote => {
+                    let counts = up
+                        .get()
+                        .target()
+                        .map(|theirs| self.repo.graph_ahead_behind(tip.id(), theirs))
+                        .transpose()?;
+                    (up.name()?.map(str::to_string), counts)
+                }
+                _ => (None, None),
+            };
+            let s = summarize(&tip);
+            let entry = BranchEntry {
+                current: !is_remote && branch.is_head(),
+                remote: is_remote,
+                name,
+                upstream,
+                ahead_behind,
+                short_id: s.short_id,
+                summary: s.summary,
+                time: s.time,
+            };
+            if is_remote {
+                remote.push(entry);
+            } else {
+                local.push(entry);
+            }
+        }
+        for group in [&mut local, &mut remote] {
+            group.sort_by_key(|b| std::cmp::Reverse(b.time));
+        }
+        local.extend(remote);
+        Ok(local)
     }
 
     /// Diff of one path on one side of the index, as lines.
@@ -137,24 +408,14 @@ impl GitRepo {
                 out.binary = true;
                 return true;
             }
-            let origin = match line.origin() {
-                '+' | '-' | ' ' => line.origin(),
-                'H' => '@',
-                // File headers and "no newline" markers carry nothing to show.
-                _ => return true,
+            let Some(line) = diff_line(&line) else {
+                return true;
             };
             if out.lines.len() >= MAX_DIFF_LINES {
                 out.truncated = true;
                 return false;
             }
-            out.lines.push(DiffLine {
-                origin,
-                old_line: line.old_lineno(),
-                new_line: line.new_lineno(),
-                text: String::from_utf8_lossy(line.content())
-                    .trim_end_matches(['\n', '\r'])
-                    .to_string(),
-            });
+            out.lines.push(line);
             true
         });
         match printed {
@@ -333,6 +594,115 @@ mod tests {
         repo.add(&["new.txt"]).unwrap();
         let d = repo.file_diff("new.txt", DiffSide::Staged).unwrap();
         assert!(d.lines.iter().any(|l| l.origin == '+' && l.text == "hello"));
+    }
+
+    #[test]
+    fn log_matching_filters_by_text_and_author_and_pages_over_matches() {
+        let (tmp, raw) = fresh();
+        for msg in ["fix: one", "feat: two", "fix: three"] {
+            fs::write(tmp.path().join("a.txt"), msg).unwrap();
+            commit_all(&raw, msg);
+        }
+        let repo = GitRepo::open(tmp.path()).unwrap();
+        let text = |t: &str| LogFilter {
+            text: Some(t.into()),
+            ..LogFilter::default()
+        };
+        let fixes: Vec<_> = repo
+            .log_matching(0, 10, &text("FIX"))
+            .unwrap()
+            .into_iter()
+            .map(|c| c.summary)
+            .collect();
+        assert_eq!(fixes, ["fix: three", "fix: one"]);
+        let second = repo.log_matching(1, 10, &text("fix")).unwrap();
+        assert_eq!(second[0].summary, "fix: one");
+
+        let head = repo.log_entries(0, 1).unwrap().remove(0);
+        let by_hash = repo.log_matching(0, 10, &text(&head.id[..6])).unwrap();
+        assert_eq!(by_hash[0].id, head.id);
+
+        let who = |a: &str| LogFilter {
+            author: Some(a.into()),
+            ..LogFilter::default()
+        };
+        assert_eq!(repo.log_matching(0, 10, &who("example.com")).unwrap().len(), 3);
+        assert!(repo.log_matching(0, 10, &who("nobody")).unwrap().is_empty());
+
+        let older = LogFilter {
+            from: Some(format!("{}~1", head.id)),
+            ..LogFilter::default()
+        };
+        let from: Vec<_> = repo
+            .log_matching(0, 10, &older)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.summary)
+            .collect();
+        assert_eq!(from, ["feat: two", "fix: one"]);
+    }
+
+    #[test]
+    fn commit_detail_lists_each_file_and_its_lines() {
+        let (tmp, raw) = fresh();
+        fs::write(tmp.path().join("a.txt"), "one\n").unwrap();
+        fs::write(tmp.path().join("gone.txt"), "bye\n").unwrap();
+        commit_all(&raw, "first");
+        fs::write(tmp.path().join("a.txt"), "one\ntwo\n").unwrap();
+        fs::remove_file(tmp.path().join("gone.txt")).unwrap();
+        fs::write(tmp.path().join("new.txt"), "hi\n").unwrap();
+        let mut index = raw.index().unwrap();
+        index.remove_path(Path::new("gone.txt")).unwrap();
+        index.write().unwrap();
+        commit_all(&raw, "second\n\nwith a body");
+
+        let repo = GitRepo::open(tmp.path()).unwrap();
+        let d = repo.commit_detail("HEAD").unwrap();
+        assert_eq!(d.summary.summary, "second");
+        assert_eq!(d.message, "second\n\nwith a body");
+        assert_eq!(d.parent_ids.len(), 1);
+        let change = |p: &str| d.files.iter().find(|f| f.diff.path == p).unwrap();
+        assert_eq!(change("a.txt").change, FileChange::Modified);
+        assert!(change("a.txt")
+            .diff
+            .lines
+            .iter()
+            .any(|l| l.origin == '+' && l.text == "two"));
+        assert_eq!(change("gone.txt").change, FileChange::Deleted);
+        assert_eq!(change("new.txt").change, FileChange::Added);
+
+        let root = repo.commit_detail(&d.parent_ids[0]).unwrap();
+        assert!(root.parent_ids.is_empty());
+        assert!(root.files.iter().all(|f| f.change == FileChange::Added));
+    }
+
+    #[test]
+    fn branch_entries_mark_the_current_one_and_its_upstream() {
+        let (tmp, raw) = fresh();
+        fs::write(tmp.path().join("a.txt"), "one\n").unwrap();
+        commit_all(&raw, "first");
+        let head = raw.head().unwrap().peel_to_commit().unwrap();
+        raw.branch("side", &head, false).unwrap();
+        raw.remote("origin", "https://example.invalid/r.git")
+            .unwrap();
+        raw.reference("refs/remotes/origin/main", head.id(), false, "test")
+            .unwrap();
+        let current = raw.head().unwrap().shorthand().unwrap().to_string();
+        raw.find_branch(&current, BranchType::Local)
+            .unwrap()
+            .set_upstream(Some("origin/main"))
+            .unwrap();
+
+        let repo = GitRepo::open(tmp.path()).unwrap();
+        let all = repo.branch_entries().unwrap();
+        let cur = all.iter().find(|b| b.current).unwrap();
+        assert_eq!(cur.name, current);
+        assert_eq!(cur.upstream.as_deref(), Some("origin/main"));
+        assert_eq!(cur.ahead_behind, Some((0, 0)));
+        assert!(all.iter().any(|b| b.name == "side" && !b.current));
+        let origin = all.iter().position(|b| b.name == "origin/main").unwrap();
+        assert!(all[origin].remote);
+        assert!(all[..origin].iter().all(|b| !b.remote));
     }
 
     #[test]

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- torii-lib: `GitRepo::log_matching(filter, skip, limit)` pages history filtered by
+  message or hash prefix, by author, and from any revision (`LogFilter`).
+- torii-lib: `GitRepo::commit_detail(id)` returns a commit's full message, committer,
+  parents and changed files with their diffs (`CommitDetail`, `CommitFile`, `FileChange`).
+- torii-lib: `GitRepo::branch_entries()` lists local and remote-tracking branches with
+  upstream, ahead/behind counts and tip commit (`BranchEntry`).
+- torii-lib: `GitRepo::create_branch_at(name, rev)` creates a branch at any revision
+  without switching to it.
+
 ## [0.18.0] - 2026-10-23
 
 ### Added

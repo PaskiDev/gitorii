@@ -776,6 +776,14 @@ impl GitRepo {
         Ok(())
     }
 
+    /// Create a branch at `rev` (any revision git understands) without
+    /// switching to it.
+    pub fn create_branch_at(&self, name: &str, rev: &str) -> Result<()> {
+        let at = self.repository().revparse_single(rev)?.peel_to_commit()?;
+        self.repository().branch(name, &at, false)?;
+        Ok(())
+    }
+
     /// Delete a branch
     pub fn delete_branch(&self, name: &str) -> Result<()> {
         let mut branch = self.repository().find_branch(name, BranchType::Local)?;
