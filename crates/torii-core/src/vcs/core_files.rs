@@ -28,6 +28,7 @@ pub struct Restored {
 }
 
 #[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+#[serde(default)]
 pub struct RemoveOpts {
     /// Untrack only; the file stays on disk.
     pub cached: bool,
@@ -38,6 +39,7 @@ pub struct RemoveOpts {
 }
 
 #[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+#[serde(default)]
 pub struct CleanOpts {
     /// Recurse into untracked directories and remove them.
     pub dirs: bool,
