@@ -1,9 +1,59 @@
 use crate::error::{Result, ToriiError};
 use git2::{IndexAddOption, Repository, Signature, StatusOptions};
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 pub struct GitRepo {
     pub(crate) repo: Repository,
+}
+
+/// Push `refspecs` and fail unless the server accepted every one of them.
+///
+/// libgit2's `Remote::push` returns Ok in three failure modes:
+///   1. Server-side rejection (protected branch, pre-receive hook): only
+///      reported through `push_update_reference`.
+///   2. Connection dropped mid-pack on huge pushes: the callback never fires.
+///   3. SSH transport silently no-ops on auth fail: same, callback skipped.
+///
+/// An accepted push always fires the callback once per refspec, so "never
+/// fired" counts as a failure too. Every push in the crate goes through here.
+pub(crate) fn push_checked(
+    remote: &mut git2::Remote<'_>,
+    refspecs: &[&str],
+    mut callbacks: git2::RemoteCallbacks<'_>,
+) -> Result<()> {
+    let acknowledged = Rc::new(Cell::new(false));
+    let rejected = Rc::new(RefCell::new(Vec::new()));
+    let (acknowledged_cb, rejected_cb) = (acknowledged.clone(), rejected.clone());
+    callbacks.push_update_reference(move |refname, status| {
+        acknowledged_cb.set(true);
+        if let Some(msg) = status {
+            rejected_cb.borrow_mut().push(format!("{refname} → {msg}"));
+        }
+        Ok(())
+    });
+    let mut push_options = git2::PushOptions::new();
+    push_options.remote_callbacks(callbacks);
+    remote.push(refspecs, Some(&mut push_options))?;
+
+    let rejected = rejected.take();
+    if !rejected.is_empty() {
+        return Err(ToriiError::Git(git2::Error::from_str(&format!(
+            "push rejected by remote: {}",
+            rejected.join("; ")
+        ))));
+    }
+    // Caught in the wild pushing 3GB to GitLab over SSH where libgit2
+    // returned Ok with zero refs ever acknowledged by the server.
+    if !acknowledged.get() {
+        return Err(ToriiError::Git(git2::Error::from_str(
+            "push completed without server acknowledging any refs — \
+             transport may have failed silently. Check network / auth and retry. \
+             (Common with very large pushes over SSH; try HTTPS with a token.)",
+        )));
+    }
+    Ok(())
 }
 
 impl GitRepo {
@@ -618,66 +668,11 @@ impl GitRepo {
         let remote_url = remote.url().unwrap_or("").to_string();
         let mut callbacks = Self::auth_callbacks_for(&remote_url);
 
-        // Capture per-ref rejections AND track that the callback was actually
-        // fired. libgit2's `remote.push()` can return Ok in three failure
-        // modes our previous fix didn't cover:
-        //   1. Server-side rejection — caught by push_update_reference (msg)
-        //   2. Connection dropped mid-pack on huge pushes — push_update_reference
-        //      *never fires*, so we must also assert it was called at all
-        //   3. SSH transport silently no-ops on auth fail — same: callback skip
-        // We now treat "callback never fired" as failure too, since a real
-        // accepted push always invokes the callback exactly once per refspec.
-        let rejections: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>> =
-            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let acknowledged: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
-            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let rejections_cb = rejections.clone();
-        let acknowledged_cb = acknowledged.clone();
-        callbacks.push_update_reference(move |refname, status| {
-            acknowledged_cb.lock().unwrap().push(refname.to_string());
-            if let Some(msg) = status {
-                rejections_cb
-                    .lock()
-                    .unwrap()
-                    .push((refname.to_string(), msg.to_string()));
-            }
-            Ok(())
-        });
-
         // Live pack-upload progress + server sideband. Same look as fetch.
         Self::attach_push_progress(&mut callbacks);
 
-        let mut push_options = git2::PushOptions::new();
-        push_options.remote_callbacks(callbacks);
-
         // Push branch
-        remote.push(&[&refspec], Some(&mut push_options))?;
-
-        // Surface server-side rejections that libgit2 swallows silently.
-        let rejected = rejections.lock().unwrap();
-        if !rejected.is_empty() {
-            let detail = rejected
-                .iter()
-                .map(|(r, m)| format!("{} → {}", r, m))
-                .collect::<Vec<_>>()
-                .join("; ");
-            return Err(ToriiError::Git(git2::Error::from_str(&format!(
-                "push rejected by remote: {}",
-                detail
-            ))));
-        }
-
-        // No callback at all = transport silently dropped the push. Caught
-        // in the wild pushing 3GB to GitLab over SSH where libgit2 returned
-        // Ok with zero refs ever acknowledged by the server.
-        let acks = acknowledged.lock().unwrap();
-        if acks.is_empty() {
-            return Err(ToriiError::Git(git2::Error::from_str(
-                "push completed without server acknowledging any refs — \
-                 transport may have failed silently. Check network / auth and retry. \
-                 (Common with very large pushes over SSH; try HTTPS with a token.)",
-            )));
-        }
+        push_checked(&mut remote, &[&refspec], callbacks)?;
 
         // Push tags via git2 — enumerate local tags and push each one
         self.push_all_tags("origin", force)?;
@@ -771,13 +766,11 @@ impl GitRepo {
         }
 
         let refspec_refs: Vec<&str> = refspecs.iter().map(|s| s.as_str()).collect();
-        let callbacks = Self::auth_callbacks_for(&remote_url);
-        let mut push_options = git2::PushOptions::new();
-        push_options.remote_callbacks(callbacks);
-        remote
-            .push(&refspec_refs, Some(&mut push_options))
-            .map_err(ToriiError::Git)?;
-        Ok(())
+        push_checked(
+            &mut remote,
+            &refspec_refs,
+            Self::auth_callbacks_for(&remote_url),
+        )
     }
 
     /// Get current branch name

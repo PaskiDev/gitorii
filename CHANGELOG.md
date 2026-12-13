@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `torii restore`, `rm`, `mv` and `clean` are now thin wrappers over `core_files`;
   their output is unchanged.
 
+### Fixed
+- `torii mirror sync` and the mirror step of `torii sync` reported success when the
+  replica rejected the push (protected branch, pre-receive hook). Rejections are now
+  reported as failures with the server's message, for branches and for tags.
+- `torii tag push` and the tag step of `torii sync --push` no longer ignore tags
+  rejected by the server.
+
 ## [0.18.0] - 2026-10-23
 
 ### Added

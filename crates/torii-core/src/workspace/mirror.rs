@@ -1,4 +1,4 @@
-use crate::core::GitRepo;
+use crate::core::{push_checked, GitRepo};
 use crate::duration::format_duration;
 use crate::error::{Result, ToriiError};
 use dirs;
@@ -49,6 +49,15 @@ pub struct Mirror {
     pub protocol: Protocol,
     pub mirror_type: MirrorType,
     pub enabled: bool,
+}
+
+/// The outcome of pushing to one replica: `error` is `None` when it worked.
+#[derive(Debug, Serialize, Clone)]
+pub struct MirrorSync {
+    pub platform: String,
+    pub account_name: String,
+    pub repo_name: String,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -269,6 +278,11 @@ impl MirrorManager {
         Ok(())
     }
 
+    /// The configured mirrors, in `mirrors.json` order.
+    pub fn mirrors(&self) -> Result<Vec<Mirror>> {
+        Ok(self.load_config()?.mirrors)
+    }
+
     /// List all mirrors
     pub fn list_mirrors(&self) -> Result<()> {
         let config = self.load_config()?;
@@ -349,33 +363,50 @@ impl MirrorManager {
 
     /// Sync replicas silently if any are configured — called automatically by `torii sync`
     pub fn sync_replicas_if_any(&self, force: bool) -> Result<()> {
-        let config = self.load_config()?;
-        let replicas: Vec<_> = config
+        let results = self.sync_replicas(force)?;
+        if results.is_empty() {
+            return Ok(());
+        }
+        let ok = results.iter().filter(|r| r.error.is_none()).count();
+        if ok > 0 {
+            println!("🪞 Mirrors synced: {}/{}", ok, results.len());
+        }
+        for r in &results {
+            if let Some(e) = &r.error {
+                eprintln!(
+                    "⚠️  Mirror sync failed: {}/{}: {}",
+                    r.platform, r.account_name, e
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Push the current branch and changed tags to every enabled replica,
+    /// carrying on past failures. Empty when there are no replicas.
+    pub fn sync_replicas(&self, force: bool) -> Result<Vec<MirrorSync>> {
+        let replicas: Vec<_> = self
+            .load_config()?
             .mirrors
-            .iter()
+            .into_iter()
             .filter(|m| m.mirror_type == MirrorType::Replica && m.enabled)
             .collect();
         if replicas.is_empty() {
-            return Ok(());
+            return Ok(vec![]);
         }
         let repo = GitRepo::open(&self.repo_path)?;
-        let mut failed = vec![];
-        for mirror in &replicas {
-            if let Err(e) = self.sync_to_mirror(&repo, mirror, force) {
-                failed.push(format!(
-                    "{}/{}: {}",
-                    mirror.platform, mirror.account_name, e
-                ));
-            }
-        }
-        let ok = replicas.len() - failed.len();
-        if ok > 0 {
-            println!("🪞 Mirrors synced: {}/{}", ok, replicas.len());
-        }
-        for f in &failed {
-            eprintln!("⚠️  Mirror sync failed: {}", f);
-        }
-        Ok(())
+        Ok(replicas
+            .iter()
+            .map(|m| MirrorSync {
+                platform: m.platform.clone(),
+                account_name: m.account_name.clone(),
+                repo_name: m.repo_name.clone(),
+                error: self
+                    .sync_to_mirror(&repo, m, force)
+                    .err()
+                    .map(|e| e.to_string()),
+            })
+            .collect())
     }
 
     /// Sync to all replica mirrors (push from master)
@@ -471,10 +502,7 @@ impl MirrorManager {
             }
         });
 
-        let mut push_options = git2::PushOptions::new();
-        push_options.remote_callbacks(callbacks);
-
-        remote.push(&[&refspec], Some(&mut push_options))?;
+        push_checked(&mut remote, &[&refspec], callbacks)?;
 
         // Push tags via git2 — but only the ones whose OID differs from
         // what the mirror already has. Pre-0.7.8 this re-pushed every
@@ -549,9 +577,7 @@ impl MirrorManager {
 
             if !refspecs.is_empty() {
                 let refspec_refs: Vec<&str> = refspecs.iter().map(|s| s.as_str()).collect();
-                let mut tag_push_opts = git2::PushOptions::new();
-                tag_push_opts.remote_callbacks(make_ssh_callbacks());
-                let _ = tag_remote.push(&refspec_refs, Some(&mut tag_push_opts));
+                push_checked(&mut tag_remote, &refspec_refs, make_ssh_callbacks())?;
             }
         }
 
@@ -720,6 +746,112 @@ mod tests {
         let (dir, mgr) = repo_with_origin(None);
         add_primary(&mgr).unwrap();
         assert_eq!(origin_url(&dir), "git@gitlab.com:me/proj.git");
+    }
+
+    fn replica(name: &str, url: &str) -> Mirror {
+        Mirror {
+            name: name.to_string(),
+            platform: "local".to_string(),
+            account_type: AccountType::User,
+            account_name: name.to_string(),
+            repo_name: "proj".to_string(),
+            url: url.to_string(),
+            protocol: Protocol::HTTPS,
+            mirror_type: MirrorType::Replica,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn sync_replicas_reports_each_replica_and_carries_on() {
+        let (dir, mgr) = repo_with_origin(None);
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        let head = repo
+            .commit(Some("HEAD"), &sig, &sig, "first", &tree, &[])
+            .unwrap();
+
+        let bare = tempfile::tempdir().unwrap();
+        git2::Repository::init_bare(bare.path()).unwrap();
+        let url = bare.path().to_str().unwrap();
+        repo.remote("good", url).unwrap();
+        // `gone` is in mirrors.json but has no git remote.
+        mgr.save_config(&MirrorConfig {
+            mirrors: vec![replica("gone", url), replica("good", url)],
+            autofetch_enabled: false,
+            autofetch_interval_minutes: 30,
+        })
+        .unwrap();
+
+        let results = mgr.sync_replicas(false).unwrap();
+        assert_eq!(results.len(), 2);
+        assert!(results[0].error.is_some());
+        assert_eq!(results[1].error, None);
+        let branch = repo.head().unwrap().shorthand().unwrap().to_string();
+        let pushed = git2::Repository::open_bare(bare.path()).unwrap();
+        let tip = pushed
+            .refname_to_id(&format!("refs/heads/{branch}"))
+            .unwrap();
+        assert_eq!(tip, head);
+    }
+
+    /// A replica that refuses one ref: `blocker` sits where the pushed ref
+    /// needs a directory or a file, so the remote cannot create it.
+    fn sync_to_refusing_replica(tag: Option<&str>, blocker: &str) -> MirrorSync {
+        let (dir, mgr) = repo_with_origin(None);
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        repo.commit(Some("refs/heads/main"), &sig, &sig, "first", &tree, &[])
+            .unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        if let Some(tag) = tag {
+            let head = repo.head().unwrap().peel(git2::ObjectType::Commit).unwrap();
+            repo.tag_lightweight(tag, &head, false).unwrap();
+        }
+
+        let bare_dir = tempfile::tempdir().unwrap();
+        let bare = git2::Repository::init_bare(bare_dir.path()).unwrap();
+        let tree = bare
+            .find_tree(bare.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        bare.commit(Some(blocker), &sig, &sig, "other", &tree, &[])
+            .unwrap();
+        let url = bare_dir.path().to_str().unwrap();
+        repo.remote("refusing", url).unwrap();
+        mgr.save_config(&MirrorConfig {
+            mirrors: vec![replica("refusing", url)],
+            autofetch_enabled: false,
+            autofetch_interval_minutes: 30,
+        })
+        .unwrap();
+        mgr.sync_replicas(true).unwrap().remove(0)
+    }
+
+    #[test]
+    fn sync_replicas_reports_a_rejected_branch() {
+        let r = sync_to_refusing_replica(None, "refs/heads/main/blocker");
+        let err = r.error.expect("a rejected branch is not a synced mirror");
+        assert!(err.contains("refs/heads/main"), "{err}");
+    }
+
+    #[test]
+    fn sync_replicas_reports_a_rejected_tag() {
+        let r = sync_to_refusing_replica(Some("v1"), "refs/tags/v1/blocker");
+        let err = r.error.expect("a rejected tag is not a synced mirror");
+        assert!(err.contains("refs/tags/v1"), "{err}");
+    }
+
+    #[test]
+    fn sync_replicas_is_empty_without_replicas() {
+        let (_dir, mgr) = repo_with_origin(None);
+        assert!(mgr.sync_replicas(false).unwrap().is_empty());
+        assert!(mgr.mirrors().unwrap().is_empty());
     }
 
     #[test]

@@ -58,9 +58,7 @@ impl GitRepo {
             let mut remote = self.repo.find_remote("origin")?;
             let remote_url = remote.url().unwrap_or("").to_string();
             let callbacks = Self::auth_callbacks_for(&remote_url);
-            let mut push_options = git2::PushOptions::new();
-            push_options.remote_callbacks(callbacks);
-            remote.push(&[refspec.as_str()], Some(&mut push_options))?;
+            crate::core::push_checked(&mut remote, &[refspec.as_str()], callbacks)?;
         } else {
             // Push all tags — push_all_tags already supports force.
             self.push_all_tags("origin", force)?;
