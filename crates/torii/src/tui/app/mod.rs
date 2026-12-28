@@ -123,6 +123,10 @@ pub struct App {
     pub sidebar_idx: usize,
     pub sidebar_focused: bool,
     pub prev_view: Option<View>,
+    /// Where help was opened from, and whether the sidebar had the focus.
+    pub help_from: Option<(View, bool)>,
+    /// First help line on screen. A `Cell` because the frame clamps it.
+    pub help_scroll: std::cell::Cell<usize>,
     pub status_msg: Option<String>,
     pub tick: usize,
 
@@ -239,6 +243,8 @@ impl App {
             sidebar_idx: 1,
             sidebar_focused: true,
             prev_view: None,
+            help_from: None,
+            help_scroll: Default::default(),
             status_msg: None,
             tick: 0,
             repo_path: ".".to_string(),
@@ -317,6 +323,8 @@ impl App {
             sidebar_idx: 1,
             sidebar_focused: true,
             prev_view: None,
+            help_from: None,
+            help_scroll: Default::default(),
             status_msg: None,
             tick: 0,
             repo_path: ".".to_string(),
@@ -462,6 +470,13 @@ impl App {
                 self.prev_view = Some(self.view.clone());
                 self.load_diff();
             }
+            View::Help => {
+                if self.view != View::Help {
+                    self.help_from = Some((self.view.clone(), self.sidebar_focused));
+                }
+                self.help_scroll.set(0);
+                self.sidebar_focused = false;
+            }
             View::Branch => self.load_branches(),
             View::Snapshot => self.load_snapshots(),
             View::Sync => {
@@ -528,6 +543,16 @@ impl App {
     }
 
     pub fn go_back(&mut self) {
+        // Help is a detour: it hands back the screen exactly as it was, and
+        // leaves `prev_view` to the diff it may have been opened over.
+        if self.view == View::Help {
+            if let Some((view, sidebar_focused)) = self.help_from.take() {
+                self.view = view;
+                self.sidebar_focused = sidebar_focused;
+                self.status_msg = None;
+                return;
+            }
+        }
         if let Some(prev) = self.prev_view.take() {
             // Mapping must mirror `view_for_idx` + `go_to`'s sidebar_idx
             // assignments. Keep them aligned when re-ordering the sidebar.
@@ -1956,6 +1981,27 @@ target/
         let mut app = App::test_blank();
         app.view = View::Log;
         app.go_to(View::Diff);
+        assert_eq!(app.view, View::Diff);
+        app.go_back();
+        assert_eq!(app.view, View::Log);
+    }
+
+    #[test]
+    fn help_hands_back_the_screen_it_was_opened_from() {
+        let mut app = App::test_blank();
+        app.view = View::Log;
+        app.sidebar_focused = true;
+        app.go_to(View::Help);
+        assert!(!app.sidebar_focused, "help takes the keys");
+        app.go_back();
+        assert_eq!(app.view, View::Log);
+        assert!(app.sidebar_focused);
+
+        // Over a diff, the diff still knows its own way back.
+        app.go_to(View::Diff);
+        app.sidebar_focused = false;
+        app.go_to(View::Help);
+        app.go_back();
         assert_eq!(app.view, View::Diff);
         app.go_back();
         assert_eq!(app.view, View::Log);

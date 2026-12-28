@@ -351,6 +351,17 @@ impl EventHandler {
                     if is_nav || is_enter || is_quit {
                         return Ok(handle_sidebar(key, app));
                     }
+                    // Diff and help are left with the same key wherever the
+                    // focus is; the sidebar has no use for either.
+                    let leaves = match app.view {
+                        View::Diff => key.code == KeyCode::Esc,
+                        View::Help => matches!(key.code, KeyCode::Esc | KeyCode::Char('?')),
+                        _ => false,
+                    };
+                    if leaves {
+                        app.go_back();
+                        return Ok(None);
+                    }
                     // For action keys, delegate to view handler
                     let view_result = match app.view {
                         View::Log => handle_log(key, app),
@@ -391,6 +402,10 @@ impl EventHandler {
                             } else {
                                 app.go_back();
                             }
+                            true
+                        }
+                        View::Help => {
+                            app.go_back();
                             true
                         }
                         View::Commit => app.commit_view.focus == CommitFocus::Input,
@@ -782,6 +797,11 @@ fn handle_global_nav(key: event::KeyEvent, app: &mut App) -> Option<Action> {
 
 fn handle_diff(key: event::KeyEvent, app: &mut App) -> Option<Action> {
     use crate::tui::app::DiffMode;
+    // The sidebar offers `?` here too, now that it stays on screen.
+    if key.code == KeyCode::Char('?') {
+        app.go_to(View::Help);
+        return None;
+    }
     if app.diff.mode == DiffMode::SnapshotTree {
         match (key.modifiers, key.code) {
             (_, KeyCode::Esc) | (_, KeyCode::Char('q')) => app.go_back(),
@@ -854,9 +874,15 @@ fn handle_sidebar(key: event::KeyEvent, app: &mut App) -> Option<Action> {
 }
 
 fn handle_help(key: event::KeyEvent, app: &mut App) -> Option<Action> {
+    let at = app.help_scroll.get();
+    let scroll = |by: isize| app.help_scroll.set(at.saturating_add_signed(by));
     match (key.modifiers, key.code) {
         (_, KeyCode::Esc) | (_, KeyCode::Char('?')) | (_, KeyCode::Char('q')) => app.go_back(),
         (KeyModifiers::CONTROL, KeyCode::Char('c')) => return Some(Action::Quit),
+        (_, KeyCode::Up) | (_, KeyCode::Char('k')) => scroll(-1),
+        (_, KeyCode::Down) | (_, KeyCode::Char('j')) => scroll(1),
+        (_, KeyCode::PageUp) => scroll(-20),
+        (_, KeyCode::PageDown) => scroll(20),
         _ => {}
     }
     None

@@ -23,13 +23,17 @@ pub const SELECTED_BG: Color = Color::Rgb(40, 40, 60);
 // needed white would just redefine it.
 #[allow(dead_code)]
 pub const C_WHITE: Color = Color::Rgb(220, 220, 220);
+#[allow(dead_code)]
 pub const C_SUBTLE: Color = Color::Rgb(140, 140, 160);
+#[allow(dead_code)]
 pub const C_DIM: Color = Color::Rgb(80, 80, 100);
 #[allow(dead_code)]
 pub const C_CYAN: Color = Color::Rgb(80, 220, 200);
 #[allow(dead_code)]
 pub const C_YELLOW: Color = Color::Rgb(255, 210, 80);
+#[allow(dead_code)]
 pub const C_GREEN: Color = Color::Rgb(100, 220, 100);
+#[allow(dead_code)]
 pub const C_RED: Color = Color::Rgb(255, 100, 100);
 #[allow(dead_code)]
 pub const C_BORDER: Color = Color::Rgb(60, 60, 80);
@@ -159,15 +163,6 @@ const TABS: &[Tab] = &[
 ];
 
 pub fn render(f: &mut Frame, app: &App) {
-    if app.view == View::Diff || app.view == View::Help {
-        match app.view {
-            View::Diff => views::diff::render(f, app),
-            View::Help => views::help::render(f, app),
-            _ => {}
-        }
-        return;
-    }
-
     let area = f.area();
     // The map describes the frame being drawn, so it starts empty every time.
     app.hits.borrow_mut().clear();
@@ -242,7 +237,8 @@ pub fn render(f: &mut Frame, app: &App) {
         View::Config | View::Settings => views::config::render(f, app, content_rows[0]),
         View::Safety => views::safety::render(f, app, content_rows[0]),
         View::Stats => views::stats::render(f, app, content_rows[0]),
-        View::Diff | View::Help => {}
+        View::Diff => views::diff::render(f, app, content_rows[0]),
+        View::Help => views::help::render(f, app, content_rows[0]),
     }
 
     render_hint(f, app, rows[4]);
@@ -276,6 +272,9 @@ pub fn render(f: &mut Frame, app: &App) {
 /// that were folded into another one report the survivor's name.
 fn view_label(view: &View) -> &'static str {
     let target = match view {
+        // Neither has a sidebar entry to take its name from.
+        View::Diff => return "diff",
+        View::Help => return "help",
         View::History => View::Log,
         View::Mirror => View::Remote,
         View::Settings => View::Config,
@@ -990,6 +989,16 @@ fn clone_idle_hint(app: &App, bc: Color) -> Line<'static> {
             ),
         ]),
     }
+}
+
+/// A key line from its pairs, written the way the match arms below write it.
+fn keys_line(keys: &[(&'static str, &'static str)], bc: Color) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    for (key, label) in keys {
+        spans.push(Span::styled(*key, Style::default().fg(bc)));
+        spans.push(Span::styled(*label, Style::default().fg(theme::INK_FAINT)));
+    }
+    Line::from(spans)
 }
 
 fn render_hint(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
@@ -2386,7 +2395,36 @@ fn render_hint(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                     ]),
                 }
             }
-            _ => Line::from(""),
+            View::Diff => {
+                use crate::tui::app::DiffMode;
+                let keys: &[(&str, &str)] = match app.diff.mode {
+                    DiffMode::SnapshotTree => &[
+                        ("[↑↓/jk]", " navigate  "),
+                        ("[Enter]", " open  "),
+                        ("[h/l]", " fold  "),
+                        ("[Esc]", " back"),
+                    ],
+                    DiffMode::SnapshotFile => &[
+                        ("[↑↓/jk]", " scroll  "),
+                        ("[PgUp/PgDn]", " page  "),
+                        ("[Esc]", " files"),
+                    ],
+                    DiffMode::Patch => &[
+                        ("[↑↓/jk]", " scroll  "),
+                        ("[PgUp/PgDn]", " page  "),
+                        ("[Esc]", " back"),
+                    ],
+                };
+                keys_line(keys, bc)
+            }
+            View::Help => keys_line(
+                &[
+                    ("[↑↓/jk]", " scroll  "),
+                    ("[PgUp/PgDn]", " page  "),
+                    ("[Esc]", " close"),
+                ],
+                bc,
+            ),
         }
     };
 
@@ -2465,7 +2503,10 @@ fn render_sidebar(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         .iter()
         .enumerate()
         .map(|(i, tab)| {
-            let is_current_view = app.view == tab.view;
+            // A diff has no entry of its own: it belongs to the view it was
+            // opened from, which is where the sidebar index was left.
+            let is_current_view =
+                app.view == tab.view || (app.view == View::Diff && i == app.sidebar_idx);
             let is_sidebar_sel = app.sidebar_focused && i == app.sidebar_idx;
 
             // The open view keeps full ink; the sidebar cursor, when the
@@ -2516,7 +2557,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     }
 
     let mut state = ListState::default();
-    let focus_row = if app.sidebar_focused {
+    let focus_row = if app.sidebar_focused || matches!(app.view, View::Diff | View::Help) {
         app.sidebar_idx
     } else {
         TABS.iter().position(|t| t.view == app.view).unwrap_or(0)
@@ -2532,11 +2573,20 @@ fn render_sidebar(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     // as one strip across both columns.
     // The key sits in the caret's column so these two line up with the
     // entries above them rather than starting a column of their own.
+    let (help_ink, help_row) = if app.view == View::Help {
+        (
+            Style::default().fg(theme::INK).add_modifier(Modifier::BOLD),
+            Style::default().bg(theme::selection(app)),
+        )
+    } else {
+        (Style::default().fg(theme::INK_FAINT), Style::default())
+    };
     let bottom = List::new(vec![
         ListItem::new(Line::from(vec![
             Span::styled("?", Style::default().fg(accent)),
-            Span::styled(" help", Style::default().fg(theme::INK_FAINT)),
-        ])),
+            Span::styled(" help", help_ink),
+        ]))
+        .style(help_row),
         ListItem::new(Line::from(vec![
             Span::styled("q", Style::default().fg(accent)),
             Span::styled(" quit", Style::default().fg(theme::INK_FAINT)),
@@ -3346,7 +3396,7 @@ mod tests {
     /// grid looked like before the views tied themselves into the chrome.
     /// The views converted to the window chrome so far. A view joins this
     /// list when it stops drawing its own boxes.
-    const CONVERTED: [View; 19] = [
+    const CONVERTED: [View; 21] = [
         View::Dashboard,
         View::Log,
         View::Branch,
@@ -3366,6 +3416,8 @@ mod tests {
         View::Platform,
         View::Safety,
         View::Clone,
+        View::Diff,
+        View::Help,
     ];
 
     #[test]
@@ -3436,6 +3488,72 @@ mod tests {
     #[test]
     fn an_empty_message_still_yields_a_line() {
         assert_eq!(wrap_message("", 10, 10), vec![String::new()]);
+    }
+
+    /// Diff and help used to take the whole screen and draw their own boxes.
+    #[test]
+    fn diff_and_help_live_inside_the_window() {
+        for view in [View::Diff, View::Help] {
+            let lines = screen_of(view.clone(), 100, 30);
+            let all = lines.join("\n");
+            let corners = all.chars().filter(|c| "┌┐└┘╭╮╰╯".contains(*c)).count();
+            assert_eq!(corners, 4, "expected one window, got:\n{all}");
+            assert!(lines[1].contains(view_label(&view)), "{all}");
+            assert!(all.contains("worktrees"), "the sidebar stays: {all}");
+            assert!(all.contains("Esc"), "the foot says the way out: {all}");
+        }
+    }
+
+    /// The sidebar takes columns from the code, so a long line carries over.
+    #[test]
+    fn a_long_diff_line_wraps_instead_of_being_clipped() {
+        use crate::tui::app::{DiffLine, DiffLineKind};
+        let line = |kind, content: &str| DiffLine {
+            kind,
+            content: content.into(),
+            line_no: Some(7),
+        };
+        let mut app = App::new().expect("a repository to look at");
+        app.go_to(View::Diff);
+        app.diff.title = "a title far too long for the heading ".repeat(5);
+        app.diff.lines = vec![
+            line(
+                DiffLineKind::Removed,
+                &format!("\tlet a = \"{}\";", "x".repeat(120)),
+            ),
+            line(
+                DiffLineKind::Added,
+                &format!("\tlet b = \"{}漢字END\";", "x".repeat(120)),
+            ),
+        ];
+
+        for (width, height) in [(100u16, 24u16), (60, 30), (24, 8), (3, 3)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|f| render(f, &app)).unwrap();
+            if width >= 60 {
+                let screen = dump(terminal.backend().buffer(), width, height);
+                assert_eq!(
+                    screen.matches("\";").count(),
+                    2,
+                    "both lines reach their end at {width}:\n{screen}"
+                );
+                assert!(screen.contains("1/2"), "at {width}:\n{screen}");
+            }
+        }
+    }
+
+    /// The key list is longer than most terminals: it has to reach its end,
+    /// and stop there so the next `k` moves at once.
+    #[test]
+    fn help_scrolls_to_its_last_key_and_no_further() {
+        let mut app = App::new().expect("a repository to look at");
+        app.go_to(View::Help);
+        app.help_scroll.set(usize::MAX);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| render(f, &app)).unwrap();
+        let screen = dump(terminal.backend().buffer(), 100, 24);
+        assert!(screen.contains("reload"), "{screen}");
+        assert!(app.help_scroll.get() < 200, "the scroll is clamped");
     }
 
     #[test]

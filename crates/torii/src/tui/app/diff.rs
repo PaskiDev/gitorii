@@ -16,6 +16,8 @@ pub enum DiffMode {
 #[derive(Default)]
 pub struct DiffState {
     pub title: String,
+    /// The tree's own title, kept while one of its files is open.
+    pub tree_title: String,
     pub lines: Vec<DiffLine>,
     pub scroll: usize,
     pub mode: DiffMode,
@@ -216,7 +218,7 @@ impl App {
         else {
             return;
         };
-        self.diff.title = path;
+        self.diff.tree_title = std::mem::replace(&mut self.diff.title, path);
         self.diff.lines = if file.kind == SnapshotDiffKind::Binary {
             vec![DiffLine {
                 kind: DiffLineKind::Header,
@@ -241,6 +243,7 @@ impl App {
     pub fn leave_snapshot_file(&mut self) {
         if self.diff.mode == DiffMode::SnapshotFile {
             self.diff.mode = DiffMode::SnapshotTree;
+            self.diff.title = std::mem::take(&mut self.diff.tree_title);
             self.diff.lines.clear();
             self.diff.scroll = 0;
         }

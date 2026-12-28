@@ -33,7 +33,7 @@ pub struct DiffLine {
     pub line_no: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DiffLineKind {
     Added,
     Removed,

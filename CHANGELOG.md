@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `torii restore`, `rm`, `mv` and `clean` are now thin wrappers over `core_files`;
   their output is unchanged.
+- TUI: the diff and help views sit inside the same window as the rest, with the sidebar,
+  the header and the key line. Long diff lines wrap instead of being cut.
 
 ### Fixed
 - `torii mirror sync` and the mirror step of `torii sync` reported success when the
@@ -37,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: renaming a workspace no longer detaches it from the CLI or overwrites another one.
 - TUI: in the platform view, a late error from one tab no longer covers the next one.
 - TUI: the diff view shows each line of the file header on its own row.
+- TUI: help scrolls, so the keys below the fold can be read, and `Esc` closes it when it
+  was opened from the sidebar. It no longer lists `d` in the log view, which did nothing.
+- TUI: going back from a file to the snapshot diff tree restores the title of the tree.
 
 ## [0.18.0] - 2026-10-23
 

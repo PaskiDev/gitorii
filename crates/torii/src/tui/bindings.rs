@@ -194,6 +194,7 @@ fn diff_map() -> ViewKeys {
         .on("down / j", "down")
         .on("pageup", "page-up")
         .on("pagedown", "page-down")
+        .on("?", "help")
         .on("ctrl+c", "quit")
 }
 
@@ -205,12 +206,17 @@ fn diff_snapshot_tree_map() -> ViewKeys {
         .on("enter / space", "open")
         .on("left / h / -", "fold")
         .on("right / l / + / =", "unfold")
+        .on("?", "help")
         .on("ctrl+c", "quit")
 }
 
 fn help_map() -> ViewKeys {
     ViewKeys::new("help")
         .on("esc / ? / q", "close")
+        .on("up / k", "up")
+        .on("down / j", "down")
+        .on("pageup", "page-up")
+        .on("pagedown", "page-down")
         .on("ctrl+c", "quit")
 }
 
