@@ -1690,29 +1690,12 @@ fn run_loop(
                         continue;
                     };
                     app.workspace_view.input.clear();
-                    let ws_path = crate::tui::app::workspaces_toml_path().unwrap_or_default();
-                    let result = std::fs::read_to_string(&ws_path).ok().map(|content| {
-                        content
-                            .lines()
-                            .map(|line| {
-                                if line.trim() == format!("[{}]", old_name) {
-                                    format!("[{}]", new_name)
-                                } else {
-                                    line.to_string()
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    });
-                    let is_ok = if let Some(new_content) = result {
-                        std::fs::write(&ws_path, new_content).is_ok()
-                    } else {
-                        false
-                    };
-                    let msg = if is_ok {
-                        format!("renamed: {} → {}", old_name, new_name)
-                    } else {
-                        "rename failed".to_string()
+                    let result =
+                        crate::workspace::workspace::WorkspaceManager::rename(&old_name, &new_name);
+                    let is_ok = result.is_ok();
+                    let msg = match result {
+                        Ok(()) => format!("renamed: {} → {}", old_name, new_name),
+                        Err(e) => format!("rename failed: {}", e),
                     };
                     app.log_event(
                         &msg,

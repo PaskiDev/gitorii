@@ -99,57 +99,30 @@ impl App {
 
     pub(crate) fn load_workspaces(&mut self) {
         self.workspace_view.workspaces.clear();
-        // 0.7.39 fix — `torii workspace add` (CLI) writes to
-        // `~/.config/torii/workspaces.toml` (canonical via dirs's
-        // config_dir), but the TUI loader used to read from
-        // `~/.torii/workspaces.toml` (legacy). The two paths never
-        // matched, so any workspace created from the shell stayed
-        // invisible in the TUI. Now we prefer the canonical path and
-        // fall back to the legacy one for installs that pre-date the
-        // move.
-        let Some(ws_path) = workspaces_toml_path() else {
-            return;
-        };
-        if !ws_path.exists() {
-            return;
-        }
-        let Ok(content) = std::fs::read_to_string(&ws_path) else {
-            return;
-        };
-        let mut current_ws: Option<WorkspaceEntry> = None;
-        for line in content.lines() {
-            let line = line.trim();
-            if line.starts_with('[') && line.ends_with(']') {
-                if let Some(ws) = current_ws.take() {
-                    self.workspace_view.workspaces.push(ws);
-                }
-                let name = line.trim_matches(|c| c == '[' || c == ']').to_string();
-                current_ws = Some(WorkspaceEntry {
-                    name,
-                    repos: vec![],
-                });
-            } else if line.starts_with("path") {
-                if let Some(ws) = current_ws.as_mut() {
-                    let path = line
-                        .split('=')
-                        .nth(1)
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"')
-                        .to_string();
-                    let (branch, ahead, behind, dirty) = repo_quick_status(&path);
-                    ws.repos.push(WorkspaceRepo {
-                        path,
-                        branch,
-                        ahead,
-                        behind,
-                        dirty,
+        match crate::workspace::workspace::WorkspaceManager::list() {
+            Ok(list) => {
+                for ws in list {
+                    let repos = ws
+                        .repos
+                        .into_iter()
+                        .map(|r| {
+                            let (branch, ahead, behind, dirty) = repo_quick_status(&r.path);
+                            WorkspaceRepo {
+                                path: r.path,
+                                branch,
+                                ahead,
+                                behind,
+                                dirty,
+                            }
+                        })
+                        .collect();
+                    self.workspace_view.workspaces.push(WorkspaceEntry {
+                        name: ws.name,
+                        repos,
                     });
                 }
             }
-        }
-        if let Some(ws) = current_ws.take() {
-            self.workspace_view.workspaces.push(ws);
+            Err(e) => self.log_event(e.to_string(), EventKind::Error),
         }
         self.workspace_view.ws_idx = 0;
         self.workspace_view.repo_idx = 0;

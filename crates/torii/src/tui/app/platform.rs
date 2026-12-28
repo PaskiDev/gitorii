@@ -182,11 +182,28 @@ impl App {
         }
     }
 
+    /// Start a load: clear the last error and drop every list still in flight.
+    /// The sub-tabs share `error` and `loading`, so a late answer for the one
+    /// the user just left would otherwise land on the one now on screen.
+    fn begin_platform_load(&mut self) {
+        self.cancel_platform_loads();
+        self.platform_view.loading = true;
+    }
+
+    pub(crate) fn cancel_platform_loads(&mut self) {
+        self.platform_view.error = None;
+        self.platform_view.loading = false;
+        self.platform_pipelines_rx = None;
+        self.platform_jobs_rx = None;
+        self.platform_releases_rx = None;
+        self.platform_packages_rx = None;
+        self.platform_runners_rx = None;
+        self.platform_job_log_rx = None;
+    }
+
     pub fn load_platform_runners(&mut self) {
         self.platform_view.runners.clear();
-        self.platform_view.error = None;
-        self.platform_view.loading = true;
-        self.platform_runners_rx = None;
+        self.begin_platform_load();
 
         let Some((platform, owner, repo)) = self.resolve_platform_target() else {
             self.platform_view.loading = false;
@@ -340,9 +357,7 @@ impl App {
 
     pub fn load_platform_pipelines(&mut self) {
         self.platform_view.pipelines.clear();
-        self.platform_view.error = None;
-        self.platform_view.loading = true;
-        self.platform_pipelines_rx = None;
+        self.begin_platform_load();
 
         let Some((platform, owner, repo)) = self.resolve_platform_target() else {
             self.platform_view.loading = false;
@@ -389,9 +404,7 @@ impl App {
 
     pub fn load_platform_jobs_for_pipeline(&mut self, pipeline_id: String) {
         self.platform_view.jobs.clear();
-        self.platform_view.error = None;
-        self.platform_view.loading = true;
-        self.platform_jobs_rx = None;
+        self.begin_platform_load();
 
         let Some((platform, owner, repo)) = self.resolve_platform_target() else {
             self.platform_view.loading = false;
@@ -417,9 +430,7 @@ impl App {
 
     pub fn load_platform_releases(&mut self) {
         self.platform_view.releases.clear();
-        self.platform_view.error = None;
-        self.platform_view.loading = true;
-        self.platform_releases_rx = None;
+        self.begin_platform_load();
 
         let Some((platform, owner, repo)) = self.resolve_platform_target() else {
             self.platform_view.loading = false;
@@ -445,9 +456,7 @@ impl App {
 
     pub fn load_platform_packages(&mut self) {
         self.platform_view.packages.clear();
-        self.platform_view.error = None;
-        self.platform_view.loading = true;
-        self.platform_packages_rx = None;
+        self.begin_platform_load();
 
         let Some((platform, owner, repo)) = self.resolve_platform_target() else {
             self.platform_view.loading = false;
@@ -584,9 +593,7 @@ impl App {
     pub fn load_platform_job_log(&mut self, job_id: String) {
         self.platform_view.job_log = None;
         self.platform_view.job_log_scroll = 0;
-        self.platform_view.error = None;
-        self.platform_view.loading = true;
-        self.platform_job_log_rx = None;
+        self.begin_platform_load();
 
         let Some((platform, owner, repo)) = self.resolve_platform_target() else {
             self.platform_view.loading = false;

@@ -1052,6 +1052,16 @@ fn diff_to_lines(diff: &git2::Diff) -> Vec<DiffLine> {
             'H' => (DiffLineKind::HunkHeader, line.new_lineno()),
             _ => (DiffLineKind::Context, line.new_lineno()),
         };
+        // libgit2 hands over the whole file header (diff, index, ---, +++) as
+        // one multi-line entry; each of its lines needs a row of its own.
+        if kind == DiffLineKind::Header {
+            lines.extend(content.lines().map(|l| DiffLine {
+                kind: DiffLineKind::Header,
+                content: l.to_string(),
+                line_no: None,
+            }));
+            return true;
+        }
         lines.push(DiffLine {
             kind,
             content,
@@ -1095,24 +1105,6 @@ fn detect_platform(url: &str) -> String {
         "Codeberg".into()
     } else {
         "git".into()
-    }
-}
-
-/// 0.7.39 — return the on-disk path to `workspaces.toml`. Prefers
-/// the canonical XDG-style `~/.config/torii/workspaces.toml` (where
-/// `torii workspace add` writes), falls back to the legacy
-/// `~/.torii/workspaces.toml` for installs that pre-date the move.
-pub fn workspaces_toml_path() -> Option<std::path::PathBuf> {
-    let canonical = dirs::config_dir().map(|d| d.join("torii/workspaces.toml"));
-    let legacy = dirs::home_dir().map(|h| h.join(".torii/workspaces.toml"));
-    match (canonical.clone(), legacy.clone()) {
-        (Some(p), _) if p.exists() => Some(p),
-        (_, Some(p)) if p.exists() => Some(p),
-        // No file yet — return the canonical path so callers that
-        // want to *write* land in the right place.
-        (Some(p), _) => Some(p),
-        (_, Some(p)) => Some(p),
-        _ => None,
     }
 }
 
@@ -1242,6 +1234,49 @@ mod tests {
             app.log.signature_cache.is_empty(),
             "signature cache outlived the reload it documents as clearing it"
         );
+    }
+
+    /// libgit2 reports the file header as a single multi-line entry; drawn as
+    /// one row, its lines ran together.
+    #[test]
+    fn diff_header_gets_one_row_per_line() {
+        let mut patch = git2::Patch::from_buffers(
+            b"one\n",
+            Some(std::path::Path::new("a.txt")),
+            b"two\n",
+            Some(std::path::Path::new("a.txt")),
+            None,
+        )
+        .unwrap();
+        let text = String::from_utf8(patch.to_buf().unwrap().to_vec()).unwrap();
+        let diff = git2::Diff::from_buffer(text.as_bytes()).unwrap();
+        let lines = diff_to_lines(&diff);
+
+        assert!(lines.iter().all(|l| !l.content.contains('\n')));
+        let headers: Vec<&str> = lines
+            .iter()
+            .filter(|l| l.kind == DiffLineKind::Header)
+            .map(|l| l.content.as_str())
+            .collect();
+        assert!(headers.contains(&"--- a/a.txt"), "{headers:?}");
+        assert!(headers.contains(&"+++ b/a.txt"), "{headers:?}");
+    }
+
+    /// The pipelines tab answers late, after the user moved on: its error must
+    /// not cover the tab now on screen.
+    #[test]
+    fn leaving_a_platform_tab_drops_its_pending_answer() {
+        let mut app = App::new().expect("a repository to look at");
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.platform_pipelines_rx = Some(rx);
+        app.platform_view.error = Some("old".to_string());
+        app.platform_view.loading = true;
+
+        app.cancel_platform_loads();
+
+        assert!(tx.send(Ok(vec![])).is_err(), "receiver still alive");
+        assert!(app.platform_view.error.is_none());
+        assert!(!app.platform_view.loading);
     }
 
     /// End to end over a real repo: a staged secret has to come out the other

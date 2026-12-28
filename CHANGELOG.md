@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported as failures with the server's message, for branches and for tags.
 - `torii tag push` and the tag step of `torii sync --push` no longer ignore tags
   rejected by the server.
+- TUI: the workspace view, the repository picker and `torii workspace` now share one
+  `workspaces.toml` format. Workspaces made with the CLI showed up without repositories
+  in the TUI, and the ones saved from the picker left a file the CLI could not read.
+  Files in the old format still load and are rewritten on the next change.
+- TUI: renaming a workspace no longer detaches it from the CLI or overwrites another one.
+- TUI: in the platform view, a late error from one tab no longer covers the next one.
+- TUI: the diff view shows each line of the file header on its own row.
 
 ## [0.18.0] - 2026-10-23
 

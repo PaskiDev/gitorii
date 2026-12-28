@@ -27,13 +27,72 @@ impl WorkspaceConfig {
     }
 
     pub fn load() -> Result<Self> {
-        let path = Self::path()?;
+        let mut path = Self::path()?;
         if !path.exists() {
-            return Ok(Self::default());
+            // Installs that pre-date the move to the config dir.
+            match dirs::home_dir().map(|h| h.join(".torii/workspaces.toml")) {
+                Some(old) if old.exists() => path = old,
+                _ => return Ok(Self::default()),
+            }
         }
-        let s = fs::read_to_string(&path)?;
-        toml::from_str(&s)
-            .map_err(|e| ToriiError::Workspace(format!("Failed to parse workspaces.toml: {}", e)))
+        Self::parse(&fs::read_to_string(&path)?)
+    }
+
+    /// Parse `workspaces.toml`. Besides `[workspace.<name>]` tables, accept the
+    /// `[<name>]` sections older TUI versions wrote, with one `path = "…"` line
+    /// per repo. Repeated keys are not valid TOML, so those are read by hand;
+    /// the next `save` rewrites them in the current format.
+    fn parse(s: &str) -> Result<Self> {
+        let bad = |e| ToriiError::Workspace(format!("Failed to parse workspaces.toml: {}", e));
+        let mut current = String::new();
+        let mut old: Vec<(String, Vec<String>, String)> = vec![];
+        let mut in_old = false;
+        for line in s.lines() {
+            let t = line.trim();
+            if let Some(name) = t.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+                in_old = name != "workspace" && !name.starts_with("workspace.");
+                if in_old {
+                    old.push((name.to_string(), vec![], String::new()));
+                    continue;
+                }
+            }
+            match old.last_mut() {
+                Some((_, paths, rest)) if in_old => match t.split_once('=') {
+                    Some((k, v)) if k.trim() == "path" => {
+                        paths.push(v.trim().trim_matches('"').to_string());
+                    }
+                    _ => {
+                        rest.push_str(line);
+                        rest.push('\n');
+                    }
+                },
+                _ => {
+                    current.push_str(line);
+                    current.push('\n');
+                }
+            }
+        }
+
+        let mut cfg: Self = toml::from_str(&current).map_err(bad)?;
+        for (name, mut paths, rest) in old {
+            // Renaming from the TUI used to leave `[<name>]` over a `repos` list.
+            #[derive(Deserialize)]
+            struct Rest {
+                #[serde(default)]
+                repos: Vec<String>,
+            }
+            paths.extend(toml::from_str::<Rest>(&rest).map_err(bad)?.repos);
+            let entry = cfg
+                .workspace
+                .entry(name)
+                .or_insert(WorkspaceEntry { repos: vec![] });
+            for p in paths {
+                if !entry.repos.contains(&p) {
+                    entry.repos.push(p);
+                }
+            }
+        }
+        Ok(cfg)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -63,6 +122,24 @@ impl WorkspaceConfig {
         if let Some(entry) = self.workspace.get_mut(workspace) {
             entry.repos.retain(|r| r != &canonical);
         }
+        Ok(())
+    }
+
+    fn rename(&mut self, old: &str, new: &str) -> Result<()> {
+        if new.is_empty() {
+            return Err(ToriiError::Usage("Workspace name is empty".to_string()));
+        }
+        if old != new && self.workspace.contains_key(new) {
+            return Err(ToriiError::Workspace(format!(
+                "Workspace '{}' already exists",
+                new
+            )));
+        }
+        let entry = self
+            .workspace
+            .remove(old)
+            .ok_or_else(|| ToriiError::Workspace(format!("Workspace '{}' not found", old)))?;
+        self.workspace.insert(new.to_string(), entry);
         Ok(())
     }
 
@@ -233,7 +310,7 @@ impl WorkspaceManager {
     /// Every configured workspace with the on-disk existence of its repos.
     pub fn list() -> Result<Vec<WorkspaceListEntry>> {
         let cfg = WorkspaceConfig::load()?;
-        Ok(cfg
+        let mut list: Vec<WorkspaceListEntry> = cfg
             .workspace
             .iter()
             .map(|(name, entry)| WorkspaceListEntry {
@@ -247,7 +324,16 @@ impl WorkspaceManager {
                     })
                     .collect(),
             })
-            .collect())
+            .collect();
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(list)
+    }
+
+    /// Rename a workspace, keeping its repos. Refuses to overwrite another one.
+    pub fn rename(old: &str, new: &str) -> Result<()> {
+        let mut cfg = WorkspaceConfig::load()?;
+        cfg.rename(old, new)?;
+        cfg.save()
     }
 
     /// Register a repo in a workspace. Returns the expanded path.
@@ -395,5 +481,59 @@ impl WorkspaceManager {
         repo.pull()?;
         repo.push(force)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_reads_current_and_old_tui_sections() {
+        let cfg = WorkspaceConfig::parse(
+            r#"
+[workspace.gate]
+repos = [
+    "/r/a",
+    "/r/b",
+]
+
+[repos-2026-05-01]
+path = "/r/c"
+path = "/r/d"
+
+[renamed]
+repos = ["/r/e"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.get("gate").unwrap().repos, ["/r/a", "/r/b"]);
+        assert_eq!(cfg.get("repos-2026-05-01").unwrap().repos, ["/r/c", "/r/d"]);
+        assert_eq!(cfg.get("renamed").unwrap().repos, ["/r/e"]);
+
+        // What `save` writes reads back the same.
+        let again = WorkspaceConfig::parse(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert_eq!(again.workspace.len(), 3);
+        assert_eq!(
+            again.get("repos-2026-05-01").unwrap().repos,
+            ["/r/c", "/r/d"]
+        );
+    }
+
+    #[test]
+    fn parse_rejects_broken_toml() {
+        assert!(WorkspaceConfig::parse("[workspace.x]\nrepos = [").is_err());
+    }
+
+    #[test]
+    fn rename_keeps_repos_and_never_overwrites() {
+        let mut cfg = WorkspaceConfig::default();
+        cfg.add_repo("a", "/r/a").unwrap();
+        cfg.add_repo("b", "/r/b").unwrap();
+        assert!(cfg.rename("a", "b").is_err());
+        assert!(cfg.rename("a", "").is_err());
+        cfg.rename("a", "c").unwrap();
+        assert!(cfg.get("a").is_none());
+        assert_eq!(cfg.get("c").unwrap().repos, ["/r/a"]);
     }
 }

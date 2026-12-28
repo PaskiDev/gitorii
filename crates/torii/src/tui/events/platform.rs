@@ -153,8 +153,12 @@ pub(super) fn handle_platform(key: event::KeyEvent, app: &mut App) -> Option<Act
             // Jobs without a pipeline context = not meaningful; user must
             // drill from a pipeline. We keep the empty list as a hint.
             app.platform_view.sub_tab = PlatformSubTab::Jobs;
-            if app.platform_view.active_pipeline_id.is_none() {
-                app.platform_view.jobs.clear();
+            match app.platform_view.active_pipeline_id {
+                Some(id) => app.load_platform_jobs_for_pipeline(id.to_string()),
+                None => {
+                    app.cancel_platform_loads();
+                    app.platform_view.jobs.clear();
+                }
             }
         }
         (_, KeyCode::Char('3')) => {

@@ -42,40 +42,14 @@ struct SavedWorkspace {
 }
 
 fn load_saved_workspaces() -> Vec<SavedWorkspace> {
-    let path = crate::tui::app::workspaces_toml_path().unwrap_or_default();
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        return vec![];
-    };
-    let mut out = Vec::new();
-    let mut current: Option<SavedWorkspace> = None;
-    for line in content.lines() {
-        let line = line.trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            if let Some(ws) = current.take() {
-                out.push(ws);
-            }
-            let name = line.trim_matches(|c| c == '[' || c == ']').to_string();
-            current = Some(SavedWorkspace {
-                name,
-                repos: vec![],
-            });
-        } else if line.starts_with("path") {
-            if let Some(ws) = current.as_mut() {
-                let p = line
-                    .split('=')
-                    .nth(1)
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('"')
-                    .to_string();
-                ws.repos.push(p);
-            }
-        }
-    }
-    if let Some(ws) = current {
-        out.push(ws);
-    }
-    out
+    crate::workspace::workspace::WorkspaceManager::list()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|ws| SavedWorkspace {
+            name: ws.name,
+            repos: ws.repos.into_iter().map(|r| r.path).collect(),
+        })
+        .collect()
 }
 
 pub fn run_picker(start_dir: &Path) -> crate::error::Result<PickerResult> {
@@ -674,15 +648,10 @@ fn default_ws_name(dir: &Path) -> String {
 }
 
 pub fn save_workspace(name: &str, repos: &[PathBuf]) -> crate::error::Result<()> {
-    let path = crate::tui::app::workspaces_toml_path().unwrap_or_default();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let mut content = std::fs::read_to_string(&path).unwrap_or_default();
-    content.push_str(&format!("\n[{}]\n", name));
+    let mut cfg = crate::workspace::workspace::WorkspaceConfig::load()?;
     for repo in repos {
-        content.push_str(&format!("path = \"{}\"\n", repo.display()));
+        cfg.add_repo(name, &repo.to_string_lossy())?;
     }
-    std::fs::write(&path, content)?;
+    cfg.save()?;
     Ok(())
 }
