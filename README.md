@@ -11,6 +11,8 @@ and a self-hosted platform registry — all from one binary called `torii`.
 
 > Git was designed for Linus, by Linus. Gitorii is designed for everyone — including AI.
 
+![The files view of the Gitorii TUI: staged, unstaged and untracked files above the recent log](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-files.png)
+
 ## What you get
 
 - **Simpler verbs**: `torii save`, `torii sync`, `torii snapshot` — same
@@ -95,6 +97,12 @@ torii                                 # open the TUI
 Every command, flag by flag: [**command reference**](https://gitlab.com/paskidev/gitorii/-/blob/main/docs/commands.md) ·
 [gitorii.com/docs](https://gitorii.com/docs).
 
+## Secret scanner
+
+`torii save` checks what you are about to commit and stops to ask if it finds a credential:
+
+![torii save warning about an AWS access key in deploy.env](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/secret-scan.png)
+
 ## TUI
 
 ```bash
@@ -113,6 +121,14 @@ submodules, workspaces, auth and config — all from the keyboard.
 | `q` / `Ctrl+C` | Quit |
 | `e` | Toggle event log |
 | `?` | Help |
+
+**Log**: browse the history and the files each commit touched.
+
+![The log view, with the files changed by the selected commit](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-log.png)
+
+**Stats**: activity, authors and the most touched files of the repo.
+
+![The stats view of the Gitorii repository](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-stats.png)
 
 Every view and its keys: [command reference → TUI](https://gitlab.com/paskidev/gitorii/-/blob/main/docs/commands.md#tui).
 
