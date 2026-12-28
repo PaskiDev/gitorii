@@ -122,13 +122,22 @@ submodules, workspaces, auth and config — all from the keyboard.
 | `e` | Toggle event log |
 | `?` | Help |
 
-**Log**: browse the history and the files each commit touched.
+Every view, one by one (`files` is at the top of this page). The merge requests and
+issues shown are sample data.
 
-![The log view, with the files changed by the selected commit](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-log.png)
-
-**Stats**: activity, authors and the most touched files of the repo.
-
-![The stats view of the Gitorii repository](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-stats.png)
+| | |
+|---|---|
+| **Log**: history and the files each commit touched<br>![The Log view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-log.png) | **Stats**: activity, authors and most touched files<br>![The Stats view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-stats.png) |
+| **Diff**: what changed, line by line<br>![The Diff view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-diff.png) | **Save**: commit what is staged<br>![The Save view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-save.png) |
+| **Sync**: pull, push or fetch<br>![The Sync view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-sync.png) | **Branch**: local and remote branches<br>![The Branch view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-branch.png) |
+| **Tags**: every tag and its commit<br>![The Tags view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-tags.png) | **Snapshot**: restore points and auto-snapshot<br>![The Snapshot view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-snapshot.png) |
+| **Safety**: ignore rules and the secret scanner<br>![The Safety view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-safety.png) | **Clone**: pick a repository from your account<br>![The Clone view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-clone.png) |
+| **PR/MR**: pull and merge requests<br>![The PR/MR view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-pr.png) | **Issues**: issues on the forge<br>![The Issues view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-issues.png) |
+| **Platform**: pipelines, jobs, releases, packages and runners<br>![The Platform view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-platform.png) | **Remote**: remotes and mirrors<br>![The Remote view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-remote.png) |
+| **Workspace**: several repositories at once<br>![The Workspace view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-workspace.png) | **Worktrees**: one checkout per branch<br>![The Worktrees view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-worktrees.png) |
+| **Submodules**: pinned commit and state<br>![The Submodules view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-submodules.png) | **Bisect**: find the commit that broke it<br>![The Bisect view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-bisect.png) |
+| **Auth**: which platforms have a token<br>![The Auth view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-auth.png) | **Config**: global and per-repo settings<br>![The Config view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-config.png) |
+| **Help**: the keys<br>![The Help view of the Gitorii TUI](https://gitlab.com/paskidev/gitorii/-/raw/main/docs/images/tui-help.png) |  |
 
 Every view and its keys: [command reference → TUI](https://gitlab.com/paskidev/gitorii/-/blob/main/docs/commands.md#tui).
 
