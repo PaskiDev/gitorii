@@ -17,7 +17,7 @@ and a self-hosted platform registry — all from one binary called `torii`.
 
 - **Simpler verbs**: `torii save`, `torii sync`, `torii snapshot` — same
   semantics as git, fewer subcommands to remember.
-- **A full TUI**: `torii tui` (or just `torii` with no args) — interactive
+- **A full TUI**: `torii tui` — interactive
   views for commits, log, branches, tags, PRs, issues, CI pipelines,
   worktrees, submodules, runners, auth, config.
 - **Multi-platform native**: GitHub, GitLab, Codeberg / Gitea / Forgejo,
@@ -91,7 +91,7 @@ torii log --oneline --graph           # history
 torii snapshot create -n "before-x"   # safety save you can restore
 torii scan --history                  # hunt for leaked secrets
 torii mirror sync                     # push to every mirror at once
-torii                                 # open the TUI
+torii tui                             # open the TUI
 ```
 
 Every command, flag by flag: [**command reference**](https://gitlab.com/paskidev/gitorii/-/blob/main/docs/commands.md) ·
@@ -106,7 +106,7 @@ Every command, flag by flag: [**command reference**](https://gitlab.com/paskidev
 ## TUI
 
 ```bash
-torii tui        # or just `torii`
+torii tui
 ```
 
 Full-screen interface with sidebar navigation: files, save, sync, log,

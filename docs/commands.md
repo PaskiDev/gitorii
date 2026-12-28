@@ -463,7 +463,7 @@ torii config check-ssh                  # verify SSH key setup
 ## TUI
 
 ```bash
-torii tui        # or just `torii`
+torii tui
 ```
 
 Full-screen interface with sidebar navigation. All views accessible from keyboard.
