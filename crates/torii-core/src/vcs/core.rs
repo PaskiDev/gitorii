@@ -56,6 +56,29 @@ pub(crate) fn push_checked(
     Ok(())
 }
 
+/// The repository behind a remote that is a path or `file://` on this machine.
+fn open_local_remote(url: &str) -> Option<Repository> {
+    Repository::open(url.strip_prefix("file://").unwrap_or(url)).ok()
+}
+
+/// The refs a connected remote advertises.
+///
+/// Use this instead of `Remote::list`: for a local remote without refs,
+/// libgit2 returns a null list and git2 builds a slice from it, which is
+/// undefined behaviour and aborts debug builds.
+pub fn remote_refs(remote: &git2::Remote<'_>) -> Result<Vec<(String, git2::Oid)>> {
+    if let Some(there) = open_local_remote(remote.url().unwrap_or("")) {
+        if there.head().is_err() && there.references()?.next().is_none() {
+            return Ok(Vec::new());
+        }
+    }
+    Ok(remote
+        .list()?
+        .iter()
+        .map(|h| (h.name().to_string(), h.oid()))
+        .collect())
+}
+
 /// Push the local tags that `remote_name` lacks; `only` limits it to one tag.
 ///
 /// Tags already in sync are left alone, because GitLab starts a pipeline for
@@ -88,10 +111,9 @@ pub(crate) fn push_changed_tags<'a>(
     let mut remote = repo.find_remote(remote_name)?;
     remote.connect_auth(git2::Direction::Fetch, Some(callbacks()), None)?;
     // Peeled `^{}` entries never match a local tag name, so they drop out.
-    let on_remote: std::collections::HashMap<String, git2::Oid> = remote
-        .list()?
-        .iter()
-        .filter_map(|h| Some((h.name().strip_prefix("refs/tags/")?.to_string(), h.oid())))
+    let on_remote: std::collections::HashMap<String, git2::Oid> = remote_refs(&remote)?
+        .into_iter()
+        .filter_map(|(name, oid)| Some((name.strip_prefix("refs/tags/")?.to_string(), oid)))
         .collect();
     remote.disconnect()?;
 
@@ -616,12 +638,16 @@ impl GitRepo {
     ///   - push_transfer_progress: pack upload
     ///   - sideband_progress: server messages
     ///     Throttled to ~10 fps.
-    pub(crate) fn attach_push_progress<'a>(callbacks: &mut git2::RemoteCallbacks<'a>) {
+    ///
+    /// The size is left out for local remotes, where libgit2 reports an
+    /// uninitialised byte count.
+    pub(crate) fn attach_push_progress<'a>(callbacks: &mut git2::RemoteCallbacks<'a>, url: &str) {
         use std::cell::RefCell;
         use std::io::Write;
         use std::time::Instant;
 
         let last_print = RefCell::new(Instant::now());
+        let has_size = open_local_remote(url).is_none();
         callbacks.push_transfer_progress(move |current, total, bytes| {
             let mut last = last_print.borrow_mut();
             let done = total > 0 && current == total;
@@ -631,8 +657,12 @@ impl GitRepo {
             *last = Instant::now();
 
             let pct = (current * 100).checked_div(total).unwrap_or(0);
-            let mb = bytes as f64 / (1024.0 * 1024.0);
-            print!("\r📤 {pct}%  {current}/{total} objects  {mb:.1} MB       ");
+            let size = if has_size {
+                format!("  {:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+            } else {
+                String::new()
+            };
+            print!("\r📤 {pct}%  {current}/{total} objects{size}       ");
             std::io::stdout().flush().ok();
             if done {
                 println!();
@@ -741,7 +771,7 @@ impl GitRepo {
         let mut callbacks = Self::auth_callbacks_for(&remote_url);
 
         // Live pack-upload progress + server sideband. Same look as fetch.
-        Self::attach_push_progress(&mut callbacks);
+        Self::attach_push_progress(&mut callbacks, &remote_url);
 
         // Push branch
         push_checked(&mut remote, &[&refspec], callbacks)
@@ -1561,6 +1591,20 @@ mod push_tags_tests {
         let v1 = "refs/tags/v1";
         assert_eq!(oid(bare.path(), v1), oid(tmp.path(), v1));
         assert_eq!(oid(bare.path(), "refs/tags/v2"), None);
+    }
+
+    #[test]
+    fn a_tag_can_be_pushed_to_an_empty_remote() {
+        let (tmp, _bare, repo) = repo_with_moved_tag(true);
+        for scheme in ["", "file://"] {
+            let empty = TempDir::new().unwrap();
+            git2::Repository::init_bare(empty.path()).unwrap();
+            let url = format!("{scheme}{}", empty.path().display());
+            repo.repo.remote_set_url("origin", &url).unwrap();
+            repo.push_tags(Some("v1"), false).unwrap();
+            let v1 = "refs/tags/v1";
+            assert_eq!(oid(empty.path(), v1), oid(tmp.path(), v1));
+        }
     }
 
     #[test]

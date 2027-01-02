@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named in the error, and the replica mirrors get their push. `torii tag push <name>
   --force` replaces the remote tag. This also covers lightweight tags, which used to be
   moved without `--force` when the new commit descended from the old one.
+- Pushing to a remote on the same machine no longer shows an absurd size in the progress
+  line, and listing the refs of an empty one (`torii tag push`, `torii remote refs`,
+  `torii sync --verify`) no longer relies on undefined behaviour.
 - TUI: the workspace view, the repository picker and `torii workspace` now share one
   `workspaces.toml` format. Workspaces made with the CLI showed up without repositories
   in the TUI, and the ones saved from the picker left a file the CLI could not read.

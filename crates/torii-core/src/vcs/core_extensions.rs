@@ -1260,12 +1260,10 @@ impl GitRepo {
             .map_err(crate::error::ToriiError::Git)?;
 
         let remote_ref = format!("refs/heads/{}", branch);
-        let remote_hash_opt = remote
-            .list()
-            .map_err(crate::error::ToriiError::Git)?
-            .iter()
-            .find(|h| h.name() == remote_ref)
-            .map(|h| h.oid().to_string());
+        let remote_hash_opt = crate::core::remote_refs(&remote)?
+            .into_iter()
+            .find(|(name, _)| *name == remote_ref)
+            .map(|(_, oid)| oid.to_string());
 
         let _ = remote.disconnect();
 

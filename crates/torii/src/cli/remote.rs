@@ -524,16 +524,14 @@ pub(crate) fn run(action: &RemoteCommands) -> Result<()> {
                 }
             });
             remote.connect_auth(git2::Direction::Fetch, Some(callbacks), None)?;
-            let list = remote.list()?;
-            for head in list {
-                let name = head.name();
+            for (name, oid) in crate::core::remote_refs(&remote)? {
                 let keep = match (*heads, *tags) {
                     (true, false) => name.starts_with("refs/heads/"),
                     (false, true) => name.starts_with("refs/tags/"),
                     _ => true,
                 };
                 if keep {
-                    println!("{}\t{}", head.oid(), name);
+                    println!("{}\t{}", oid, name);
                 }
             }
         }
