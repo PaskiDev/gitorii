@@ -280,31 +280,35 @@ pub(crate) fn sync(
             }
         }
     } else if *force {
-        repo.push(true)?;
-        println!("✅ Force synced with remote");
-        let mirror_mgr = MirrorManager::new(".")?;
-        mirror_mgr.sync_replicas_if_any(true)?;
+        push_everywhere(&repo, true, "Force synced with remote")?;
     } else if *pull {
         repo.pull()?;
         println!("✅ Pulled from remote");
     } else if *push {
-        repo.push(false)?;
-        println!("✅ Pushed to remote");
-        let mirror_mgr = MirrorManager::new(".")?;
-        mirror_mgr.sync_replicas_if_any(false)?;
+        push_everywhere(&repo, false, "Pushed to remote")?;
     } else {
         // Default: pull then push
         repo.pull()?;
-        repo.push(false)?;
-        println!("✅ Synced with remote");
-        // Also sync replica mirrors if any are configured
-        let mirror_mgr = MirrorManager::new(".")?;
-        mirror_mgr.sync_replicas_if_any(false)?;
+        push_everywhere(&repo, false, "Synced with remote")?;
     }
     if !*skip_hooks {
         crate::hooks::post_sync(&ti.hooks, repo_path);
     }
     Ok(())
+}
+
+/// Push to `origin`, then to the replica mirrors. A tag that could not go up
+/// fails the command, but only after the mirrors got their push.
+fn push_everywhere(repo: &GitRepo, force: bool, done: &str) -> Result<()> {
+    repo.push_branch(force)?;
+    let tags = repo.push_all_tags("origin", force);
+    if tags.is_ok() {
+        println!("✅ {done}");
+    } else {
+        println!("⚠️  Branch pushed, but not every tag");
+    }
+    MirrorManager::new(".")?.sync_replicas_if_any(force)?;
+    Ok(tags?)
 }
 
 pub(crate) fn status(tracked: &bool, null: &bool) -> Result<()> {
@@ -497,7 +501,9 @@ pub(crate) fn cherry_pick(
         let hash = commit
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("Commit hash required: torii cherry-pick <hash>"))?;
-        let resolver = TerminalResolver { forced: forced_side(*local, *remote) };
+        let resolver = TerminalResolver {
+            forced: forced_side(*local, *remote),
+        };
         // Core prints the success line (or the "Resolve ..." hint) itself.
         let _: IntegrateOutcome = repo.cherry_pick_with(hash, &resolver)?;
     }

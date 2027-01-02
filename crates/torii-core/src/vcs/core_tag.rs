@@ -54,26 +54,10 @@ impl GitRepo {
         Ok(())
     }
 
-    /// Push tags to remote. When `force` is true, the refspec is prefixed
-    /// with `+` so the remote tag is replaced even if it already points at
-    /// a different commit — same semantics as `git push --force-with-lease`
-    /// /`--force` for tags, and matches the behaviour of `--force` on the
-    /// `push_all_tags` path.
+    /// Push one tag, or every changed one, to `origin`. A tag that `origin`
+    /// has at another object is only replaced with `force`.
     pub fn push_tags(&self, name: Option<&str>, force: bool) -> Result<()> {
-        if let Some(tag) = name {
-            // Push a specific tag. Force-push uses `+oldref:newref` to
-            // tell the remote "replace this regardless of fast-forward".
-            let prefix = if force { "+" } else { "" };
-            let refspec = format!("{0}refs/tags/{1}:refs/tags/{1}", prefix, tag);
-            let mut remote = self.repo.find_remote("origin")?;
-            let remote_url = remote.url().unwrap_or("").to_string();
-            let callbacks = Self::auth_callbacks_for(&remote_url);
-            crate::core::push_checked(&mut remote, &[refspec.as_str()], callbacks)?;
-        } else {
-            // Push all tags — push_all_tags already supports force.
-            self.push_all_tags("origin", force)?;
-        }
-        Ok(())
+        Ok(self.push_tags_to("origin", name, force)?)
     }
 
     /// Show tag details

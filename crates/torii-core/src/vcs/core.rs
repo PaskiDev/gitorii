@@ -56,6 +56,72 @@ pub(crate) fn push_checked(
     Ok(())
 }
 
+/// Push the local tags that `remote_name` lacks; `only` limits it to one tag.
+///
+/// Tags already in sync are left alone, because GitLab starts a pipeline for
+/// every tag ref in a push event. A tag the remote has at another object is
+/// replaced only with `force`. Otherwise the new tags still go up and the
+/// call fails naming the ones left out: libgit2 would run its fast-forward
+/// check on them and abort the whole push with "object is no commit object".
+pub(crate) fn push_changed_tags<'a>(
+    repo: &Repository,
+    remote_name: &str,
+    only: Option<&str>,
+    force: bool,
+    callbacks: impl Fn() -> git2::RemoteCallbacks<'a>,
+) -> Result<()> {
+    let mut local = std::collections::BTreeMap::new();
+    if let Some(name) = only {
+        let oid = repo.refname_to_id(&format!("refs/tags/{name}"))?;
+        local.insert(name.to_string(), oid);
+    } else {
+        for name in repo.tag_names(None)?.iter().flatten() {
+            if let Ok(oid) = repo.refname_to_id(&format!("refs/tags/{name}")) {
+                local.insert(name.to_string(), oid);
+            }
+        }
+    }
+    if local.is_empty() {
+        return Ok(());
+    }
+
+    let mut remote = repo.find_remote(remote_name)?;
+    remote.connect_auth(git2::Direction::Fetch, Some(callbacks()), None)?;
+    // Peeled `^{}` entries never match a local tag name, so they drop out.
+    let on_remote: std::collections::HashMap<String, git2::Oid> = remote
+        .list()?
+        .iter()
+        .filter_map(|h| Some((h.name().strip_prefix("refs/tags/")?.to_string(), h.oid())))
+        .collect();
+    remote.disconnect()?;
+
+    let mut refspecs = Vec::new();
+    let mut differing = Vec::new();
+    for (name, oid) in &local {
+        match on_remote.get(name) {
+            Some(there) if there == oid => {}
+            Some(_) if !force => differing.push(name.as_str()),
+            _ => {
+                let plus = if force { "+" } else { "" };
+                refspecs.push(format!("{plus}refs/tags/{name}:refs/tags/{name}"));
+            }
+        }
+    }
+
+    if !refspecs.is_empty() {
+        let refs: Vec<&str> = refspecs.iter().map(String::as_str).collect();
+        push_checked(&mut remote, &refs, callbacks())?;
+    }
+    if !differing.is_empty() {
+        return Err(ToriiError::RepoState(format!(
+            "'{remote_name}' already has these tags pointing elsewhere, so they were not pushed: {}. \
+             To replace one on origin: torii tag push <name> --force",
+            differing.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 impl GitRepo {
     /// Initialize a new git repository.
     ///
@@ -654,8 +720,14 @@ impl GitRepo {
         )))
     }
 
-    /// Push to remote
+    /// Push the current branch and the changed tags to `origin`.
     pub fn push(&self, force: bool) -> Result<()> {
+        self.push_branch(force)?;
+        self.push_all_tags("origin", force)
+    }
+
+    /// Push the current branch to `origin`, without tags.
+    pub fn push_branch(&self, force: bool) -> Result<()> {
         let mut remote = self.repo.find_remote("origin")?;
         let branch = self.get_current_branch()?;
 
@@ -672,105 +744,27 @@ impl GitRepo {
         Self::attach_push_progress(&mut callbacks);
 
         // Push branch
-        push_checked(&mut remote, &[&refspec], callbacks)?;
-
-        // Push tags via git2 — enumerate local tags and push each one
-        self.push_all_tags("origin", force)?;
-
-        Ok(())
+        push_checked(&mut remote, &[&refspec], callbacks)
     }
 
-    /// Push local tags to a remote, but **only the ones that aren't already
-    /// in sync** with what the remote advertises.
-    ///
-    /// 0.7.8: pre-fix this function pushed every local tag on every
-    /// `torii sync --push`. GitLab fires its `workflow:rules` on each tag
-    /// ref the remote sees in a push event — even when the tag OID is
-    /// identical to what was already there — so every release retriggered
-    /// CI pipelines for every historical tag (v0.7.0, v0.7.1, v0.7.2, …).
-    /// In the gitorii repo this was producing 4+ stale pipelines per
-    /// release that all eventually got canceled, plus wasted runner time
-    /// while they were queued.
-    ///
-    /// The fix: do an ls-remote (libgit2's `Remote::list` after
-    /// `connect_auth`), compare each local tag's OID against the remote's,
-    /// and push *only* the ones that differ (or don't exist remotely).
-    /// One extra network round-trip in exchange for not retriggering N
-    /// pipelines per release. With `force=true` the comparison still
-    /// holds but the refspec gets a `+` prefix so rewritten tag OIDs
-    /// (e.g. after `torii history reauthor --since ...`) still go through.
+    /// Push the local tags a remote lacks. Without `force`, a tag the remote
+    /// has at another object is left alone and reported as an error, after
+    /// the rest went up.
     pub fn push_all_tags(&self, remote_name: &str, force: bool) -> Result<()> {
-        let local_tags = self.repo.tag_names(None)?;
-        if local_tags.is_empty() {
-            return Ok(());
-        }
+        self.push_tags_to(remote_name, None, force)
+    }
 
-        // Build the local-OID map first so we don't keep the repo borrowed
-        // while we open the remote connection.
-        let local: std::collections::HashMap<String, git2::Oid> = local_tags
-            .iter()
-            .flatten()
-            .filter_map(|t| {
-                let refname = format!("refs/tags/{}", t);
-                self.repo
-                    .refname_to_id(&refname)
-                    .ok()
-                    .map(|oid| (t.to_string(), oid))
-            })
-            .collect();
-
-        let mut remote = self.repo.find_remote(remote_name)?;
-        let remote_url = remote.url().unwrap_or("").to_string();
-
-        // ls-remote equivalent: connect, list, disconnect. We pass a fresh
-        // set of auth callbacks since `connect_auth` consumes them.
-        let remote_tags: std::collections::HashMap<String, git2::Oid> = {
-            let callbacks = Self::auth_callbacks_for(&remote_url);
-            remote.connect_auth(git2::Direction::Fetch, Some(callbacks), None)?;
-            let list = remote.list()?;
-            let map = list
-                .iter()
-                .filter_map(|h| {
-                    let name = h.name();
-                    name.strip_prefix("refs/tags/")
-                        // Drop the peeled-tag suffix `^{}` libgit2 sometimes
-                        // surfaces in remote listings for annotated tags —
-                        // we only care about the tag object itself, which
-                        // is the entry without the suffix.
-                        .filter(|n| !n.ends_with("^{}"))
-                        .map(|n| (n.to_string(), h.oid()))
-                })
-                .collect::<std::collections::HashMap<_, _>>();
-            remote.disconnect()?;
-            map
-        };
-
-        // Only the tags whose OID differs (or are missing remotely) get a
-        // refspec. Tags that match are left alone — GitLab won't see a
-        // push event for them, so its workflow:rules won't fire.
-        let refspecs: Vec<String> = local
-            .iter()
-            .filter(|(name, oid)| remote_tags.get(*name) != Some(oid))
-            .map(|(t, _)| {
-                let r = format!("refs/tags/{}:refs/tags/{}", t, t);
-                if force {
-                    format!("+{}", r)
-                } else {
-                    r
-                }
-            })
-            .collect();
-
-        if refspecs.is_empty() {
-            return Ok(());
-        }
-
-        let refspec_refs: Vec<&str> = refspecs.iter().map(|s| s.as_str()).collect();
-        push_checked(
-            &mut remote,
-            &refspec_refs,
-            Self::auth_callbacks_for(&remote_url),
-        )
+    pub(crate) fn push_tags_to(
+        &self,
+        remote_name: &str,
+        only: Option<&str>,
+        force: bool,
+    ) -> Result<()> {
+        let remote = self.repo.find_remote(remote_name)?;
+        let url = remote.url().unwrap_or("").to_string();
+        push_changed_tags(&self.repo, remote_name, only, force, || {
+            Self::auth_callbacks_for(&url)
+        })
     }
 
     /// Get current branch name
@@ -1490,5 +1484,88 @@ mod list_head_paths_tests {
             gitorii.list_head_paths().unwrap(),
             ["README.md", "src/lib.rs"]
         );
+    }
+}
+
+#[cfg(test)]
+mod push_tags_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// A repo whose bare `origin` has `v1`, which was then recreated locally
+    /// on a newer commit, plus a `v2` that origin lacks.
+    fn repo_with_moved_tag(annotated: bool) -> (TempDir, TempDir, GitRepo) {
+        let (tmp, bare) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        git2::Repository::init_bare(bare.path()).unwrap();
+        let raw = git2::Repository::init(tmp.path()).unwrap();
+        raw.set_head("refs/heads/main").unwrap();
+        raw.remote("origin", bare.path().to_str().unwrap()).unwrap();
+        let sig = Signature::now("t", "t@example.com").unwrap();
+        let tree = raw
+            .find_tree(raw.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        let tag = |name: &str, oid: git2::Oid| {
+            let target = raw.find_object(oid, None).unwrap();
+            if annotated {
+                raw.tag(name, &target, &sig, name, true).unwrap();
+            } else {
+                raw.tag_lightweight(name, &target, true).unwrap();
+            }
+        };
+
+        let first = raw
+            .commit(Some("HEAD"), &sig, &sig, "first", &tree, &[])
+            .unwrap();
+        tag("v1", first);
+        let repo = GitRepo::open(tmp.path()).unwrap();
+        repo.push(false).unwrap();
+
+        let parent = raw.find_commit(first).unwrap();
+        let second = raw
+            .commit(Some("HEAD"), &sig, &sig, "second", &tree, &[&parent])
+            .unwrap();
+        tag("v1", second);
+        tag("v2", second);
+        (tmp, bare, repo)
+    }
+
+    fn oid(path: &Path, refname: &str) -> Option<git2::Oid> {
+        git2::Repository::open(path)
+            .unwrap()
+            .refname_to_id(refname)
+            .ok()
+    }
+
+    #[test]
+    fn push_leaves_a_differing_tag_alone_and_sends_the_rest() {
+        for annotated in [true, false] {
+            let (tmp, bare, repo) = repo_with_moved_tag(annotated);
+            let before = oid(bare.path(), "refs/tags/v1");
+
+            let err = repo.push(false).unwrap_err().to_string();
+
+            assert!(err.contains("not pushed: v1."), "{err}");
+            assert_eq!(oid(bare.path(), "refs/tags/v1"), before);
+            for name in ["refs/heads/main", "refs/tags/v2"] {
+                assert!(oid(tmp.path(), name).is_some());
+                assert_eq!(oid(bare.path(), name), oid(tmp.path(), name), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn force_replaces_a_differing_tag() {
+        let (tmp, bare, repo) = repo_with_moved_tag(true);
+        assert!(repo.push_tags(Some("v1"), false).is_err());
+        repo.push_tags(Some("v1"), true).unwrap();
+        let v1 = "refs/tags/v1";
+        assert_eq!(oid(bare.path(), v1), oid(tmp.path(), v1));
+        assert_eq!(oid(bare.path(), "refs/tags/v2"), None);
+    }
+
+    #[test]
+    fn pushing_an_unknown_tag_fails() {
+        let (_tmp, _bare, repo) = repo_with_moved_tag(true);
+        assert!(repo.push_tags(Some("nope"), false).is_err());
     }
 }

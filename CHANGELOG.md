@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported as failures with the server's message, for branches and for tags.
 - `torii tag push` and the tag step of `torii sync --push` no longer ignore tags
   rejected by the server.
+- `torii sync --push` no longer stops with "object is no commit object" when a local tag
+  differs from the remote one. New tags still go up, the differing ones are left alone and
+  named in the error, and the replica mirrors get their push. `torii tag push <name>
+  --force` replaces the remote tag. This also covers lightweight tags, which used to be
+  moved without `--force` when the new commit descended from the old one.
 - TUI: the workspace view, the repository picker and `torii workspace` now share one
   `workspaces.toml` format. Workspaces made with the CLI showed up without repositories
   in the TUI, and the ones saved from the picker left a file the CLI could not read.
