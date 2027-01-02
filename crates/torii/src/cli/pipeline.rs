@@ -16,6 +16,18 @@ pub(crate) enum PipelineCommands {
         #[arg(long, default_value = "20")]
         limit: usize,
     },
+    /// Start a new pipeline (GitLab) or dispatch a workflow (GitHub)
+    Run {
+        /// Branch or tag to run on
+        #[arg(long = "ref", default_value = "main")]
+        git_ref: String,
+        /// Workflow file, required on GitHub (e.g. `release.yml`)
+        #[arg(long)]
+        workflow: Option<String>,
+        /// CI variable (GitLab) or workflow input (GitHub). Repeatable.
+        #[arg(long = "var", value_name = "KEY=VALUE")]
+        vars: Vec<String>,
+    },
     /// Cancel a running pipeline by id
     Cancel { id: String },
     /// Retry a pipeline (re-run failed/canceled jobs) by id
@@ -126,6 +138,30 @@ pub(crate) fn run(action: &PipelineCommands, remote: &String) -> Result<()> {
                         p.id, icon, p.raw_status, p.branch, sha_short, created
                     );
                 }
+            }
+        }
+        PipelineCommands::Run {
+            git_ref,
+            workflow,
+            vars,
+        } => {
+            let variables = vars
+                .iter()
+                .map(|v| {
+                    v.split_once('=')
+                        .filter(|(k, _)| !k.is_empty())
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .ok_or_else(|| anyhow::anyhow!("--var expects KEY=VALUE, got `{}`", v))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let req = crate::pipeline::RunRequest {
+                git_ref: git_ref.clone(),
+                workflow: workflow.clone(),
+                variables,
+            };
+            match client.run(&owner, &repo_name, &req)? {
+                Some(p) => println!("✅ Started pipeline {}\n   {}", p.id, p.web_url),
+                None => println!("✅ Workflow requested. See it with `torii pipeline list`."),
             }
         }
         PipelineCommands::Cancel { id } => {

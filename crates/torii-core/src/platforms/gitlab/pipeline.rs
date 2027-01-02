@@ -112,6 +112,26 @@ impl PipelineClient for GitLabPipelineClient {
         crate::http::send_empty(req, "GitLab delete pipeline")
     }
 
+    fn run(&self, owner: &str, repo: &str, run: &RunRequest) -> Result<Option<Pipeline>> {
+        let url = format!(
+            "{}/projects/{}/pipeline",
+            self.base_url,
+            Self::project_path(owner, repo)
+        );
+        let variables: Vec<_> = run
+            .variables
+            .iter()
+            .map(|(k, v)| serde_json::json!({ "key": k, "value": v }))
+            .collect();
+        let req = self
+            .client()
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .json(&serde_json::json!({ "ref": run.git_ref, "variables": variables }));
+        let json = crate::http::send_json(req, "GitLab run pipeline")?;
+        parse_gitlab_pipeline(&json).map(Some)
+    }
+
     // ---- job ops on GitLab Pipelines ----
 
     fn list_jobs(
@@ -427,6 +447,30 @@ mod tests {
         assert_eq!(failed[0].id, "1");
         let all = c.list_jobs("acme", "widget", "99", None).unwrap();
         assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn run_posts_ref_and_variables() {
+        let server = MockServer::start();
+        let m = server.mock(|when, then| {
+            when.method(POST).path_includes("/pipeline").json_body(serde_json::json!({
+                "ref": "main",
+                "variables": [{"key": "RELEASE_TAG", "value": "v1.0.0"}]
+            }));
+            then.status(201).json_body(serde_json::json!({
+                "id": 7, "status": "created", "ref": "main", "sha": "abc",
+                "web_url": "https://gitlab.com/x/-/pipelines/7",
+                "created_at": "2027-01-02T00:00:00Z", "updated_at": "2027-01-02T00:00:00Z"
+            }));
+        });
+        let req = RunRequest {
+            git_ref: "main".into(),
+            workflow: None,
+            variables: vec![("RELEASE_TAG".into(), "v1.0.0".into())],
+        };
+        let p = client(&server).run("octo", "demo", &req).unwrap().unwrap();
+        assert_eq!(p.id, "7");
+        m.assert();
     }
 
     #[test]

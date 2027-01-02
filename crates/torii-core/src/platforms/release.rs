@@ -58,6 +58,13 @@ pub trait ReleaseClient: Send {
     /// likewise leaves the tag intact (use `torii tag delete` separately
     /// if you want both gone).
     fn delete(&self, owner: &str, repo: &str, tag: &str) -> Result<()>;
+    /// Delete a tag through the platform API. GitLab refuses to delete a
+    /// protected tag over git but lets maintainers do it here.
+    fn delete_tag(&self, _owner: &str, _repo: &str, _tag: &str) -> Result<()> {
+        Err(ToriiError::Unsupported(
+            "Deleting a tag through the API is only supported on GitLab".to_string(),
+        ))
+    }
 }
 
 // ============================================================================

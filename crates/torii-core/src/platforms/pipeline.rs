@@ -54,6 +54,17 @@ pub struct Job {
     pub duration_seconds: Option<f64>,
 }
 
+/// What to launch with [`PipelineClient::run`].
+#[derive(Debug, Clone, Default)]
+pub struct RunRequest {
+    /// Branch or tag whose CI configuration is used.
+    pub git_ref: String,
+    /// Workflow file name (`release.yml`). Required by GitHub, ignored by GitLab.
+    pub workflow: Option<String>,
+    /// CI variables on GitLab, `workflow_dispatch` inputs on GitHub.
+    pub variables: Vec<(String, String)>,
+}
+
 #[allow(dead_code)]
 pub trait PipelineClient: Send {
     // --- pipeline ops ---
@@ -61,6 +72,14 @@ pub trait PipelineClient: Send {
     fn cancel(&self, owner: &str, repo: &str, id: &str) -> Result<()>;
     fn retry(&self, owner: &str, repo: &str, id: &str) -> Result<()>;
     fn delete(&self, owner: &str, repo: &str, id: &str) -> Result<()>;
+
+    /// Start a new pipeline. Returns it when the platform reports which one
+    /// it created; GitHub accepts the request without saying.
+    fn run(&self, _owner: &str, _repo: &str, _req: &RunRequest) -> Result<Option<Pipeline>> {
+        Err(ToriiError::Unsupported(
+            "Starting a pipeline is only supported on GitLab and GitHub".to_string(),
+        ))
+    }
 
     // --- job ops (0.7.10) ---
     fn list_jobs(

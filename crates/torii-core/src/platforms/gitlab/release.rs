@@ -100,6 +100,20 @@ impl ReleaseClient for GitLabReleaseClient {
         crate::http::send_empty(req, "GitLab edit release")
     }
 
+    fn delete_tag(&self, owner: &str, repo: &str, tag: &str) -> Result<()> {
+        let url = format!(
+            "{}/projects/{}/repository/tags/{}",
+            self.base_url,
+            Self::project_path(owner, repo),
+            crate::url::encode(tag)
+        );
+        let req = self
+            .client()
+            .delete(&url)
+            .header("Authorization", format!("Bearer {}", self.token));
+        crate::http::send_empty(req, "GitLab delete tag")
+    }
+
     fn delete(&self, owner: &str, repo: &str, tag: &str) -> Result<()> {
         let url = format!(
             "{}/projects/{}/releases/{}",
@@ -201,6 +215,17 @@ mod tests {
         m.assert();
         assert_eq!(releases.len(), 1);
         assert_eq!(releases[0].tag, "v0.9.2");
+    }
+
+    #[test]
+    fn delete_tag_hits_the_tags_endpoint() {
+        let server = MockServer::start();
+        let m = server.mock(|when, then| {
+            when.method(DELETE).path_includes("/repository/tags/v1.0.0");
+            then.status(204);
+        });
+        client(&server).delete_tag("octo", "demo", "v1.0.0").unwrap();
+        m.assert();
     }
 
     #[test]

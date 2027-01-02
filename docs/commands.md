@@ -226,6 +226,7 @@ torii snapshot undo               # undo last operation
 torii tag create v1.0.0 -m "Release"
 torii tag list
 torii tag delete v1.0.0
+torii tag delete v1.0.0 --remote origin       # on the remote; the local tag stays
 torii tag push v1.0.0
 torii tag push                    # push all tags
 torii tag show v1.0.0
@@ -358,6 +359,8 @@ All four:
 torii pipeline list                            # current branch's recent pipelines
 torii pipeline list --status failed            # only failed
 torii pipeline list --limit 50                 # up to 50 (clamped to 100)
+torii pipeline run --ref main --var KEY=VALUE  # start one (GitLab)
+torii pipeline run --workflow release.yml --var tag=v1.0.0 --remote github  # dispatch a workflow
 torii pipeline cancel <id>                     # cancel a running pipeline
 torii pipeline retry <id>                      # retry failed jobs in a pipeline
 torii pipeline delete <id>                     # delete one

@@ -105,6 +105,32 @@ impl PipelineClient for GitHubPipelineClient {
         crate::http::send_empty(req, "GitHub delete run")
     }
 
+    fn run(&self, owner: &str, repo: &str, run: &RunRequest) -> Result<Option<Pipeline>> {
+        let workflow = run.workflow.as_deref().ok_or_else(|| {
+            ToriiError::Usage("GitHub needs the workflow file: --workflow release.yml".to_string())
+        })?;
+        let url = format!(
+            "{}/repos/{}/{}/actions/workflows/{}/dispatches",
+            self.base_url,
+            owner,
+            repo,
+            crate::url::encode(workflow)
+        );
+        let inputs: serde_json::Map<String, serde_json::Value> = run
+            .variables
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone().into()))
+            .collect();
+        let req = self
+            .client()
+            .post(&url)
+            .header("Authorization", self.auth_header())
+            .header("Accept", "application/vnd.github+json")
+            .json(&serde_json::json!({ "ref": run.git_ref, "inputs": inputs }));
+        crate::http::send_empty(req, "GitHub run workflow")?;
+        Ok(None)
+    }
+
     // ---- job ops on GitHub Actions ----
 
     fn list_jobs(
@@ -439,6 +465,27 @@ mod tests {
             then.status(202);
         });
         client_for(&server).cancel("octo", "demo", "99").unwrap();
+        m.assert();
+    }
+
+    #[test]
+    fn run_dispatches_the_workflow_with_inputs() {
+        let server = MockServer::start();
+        let m = server.mock(|when, then| {
+            when.method(POST)
+                .path("/repos/octo/demo/actions/workflows/release.yml/dispatches")
+                .header("Authorization", "token test-token")
+                .json_body(serde_json::json!({"ref": "main", "inputs": {"tag": "v1.0.0"}}));
+            then.status(204);
+        });
+        let mut req = RunRequest {
+            git_ref: "main".into(),
+            workflow: None,
+            variables: vec![("tag".into(), "v1.0.0".into())],
+        };
+        assert!(client_for(&server).run("octo", "demo", &req).is_err());
+        req.workflow = Some("release.yml".into());
+        assert!(client_for(&server).run("octo", "demo", &req).unwrap().is_none());
         m.assert();
     }
 

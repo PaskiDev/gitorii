@@ -801,6 +801,7 @@ Visibility availability:
   torii pipeline list                                       Recent pipelines
   torii pipeline list --status failed                       Only failed
   torii pipeline list --limit 50                            Up to 50 entries
+  torii pipeline run --ref main --var KEY=VALUE             Start one
   torii pipeline cancel 12345                               Cancel one
   torii pipeline retry 12345                                Re-run failed jobs
   torii pipeline delete 12345                                Delete one

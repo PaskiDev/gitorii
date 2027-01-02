@@ -44,6 +44,16 @@ impl GitRepo {
         Ok(())
     }
 
+    /// Delete a tag on a remote by pushing an empty ref. The local tag stays.
+    pub fn delete_remote_tag(&self, remote_name: &str, name: &str) -> Result<()> {
+        let mut remote = self.repo.find_remote(remote_name)?;
+        let remote_url = remote.url().unwrap_or("").to_string();
+        let callbacks = Self::auth_callbacks_for(&remote_url);
+        let refspec = format!(":refs/tags/{}", name);
+        crate::core::push_checked(&mut remote, &[refspec.as_str()], callbacks)?;
+        Ok(())
+    }
+
     /// Push tags to remote. When `force` is true, the refspec is prefixed
     /// with `+` so the remote tag is replaced even if it already points at
     /// a different commit — same semantics as `git push --force-with-lease`

@@ -47,14 +47,16 @@ torii sync                                      # -> reproduces
 
 ## Distribution
 
-### Release artifacts stopped being published after v0.7.15
+### ~~Release artifacts stopped being published after v0.7.15~~ — fixed 2027-01-02
 
 Found: 2026-08-08.
 
-Update 2027-01-02: the builds moved back to gitlab.com's shared runners, and
-both release pipelines can now be started by hand for an existing tag. This
-closes once v0.18.0 has its release and binaries. The diagnosis below is
-kept as history; registering a self-hosted runner is no longer needed.
+Resolution: the builds run on gitlab.com's shared runners again, and both
+release pipelines can be started by hand for an existing tag with
+`torii pipeline run`. v0.18.0 was published that way, with its three
+binaries. Tags from v0.7.16 to v0.17.2 still have no release.
+
+Original report:
 
 The `release` job in `.gitlab-ci.yml` uploads the three binaries to the
 Generic Package Registry and then creates the GitLab release. Neither has
@@ -104,7 +106,10 @@ The legacy registration-token path still works here — the project API
 returned `runners_token` when asked on 04-09-2026 — so `torii runner
 register` is a usable route once the binary is installed.
 
-### Publish to the AUR from the repository
+### ~~Publish to the AUR from the repository~~ — done 2027-01-02
+
+Both `gitorii` and `gitorii-bin` are on the AUR at 0.18.0, pushed by CI.
+Still open: advertise `gitorii-bin` in the README and on gitorii.com.
 
 Found: 2026-08-08. Recipes landed 04-09-2026; the `-bin` half is still
 blocked on the entry above.

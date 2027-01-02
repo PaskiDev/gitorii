@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `torii pipeline run` starts a pipeline on GitLab (`--ref`, `--var KEY=VALUE`) or
+  dispatches a workflow on GitHub (`--workflow`).
+- `torii tag delete --remote <name>` deletes a tag on a remote. On GitLab it goes
+  through the API, which also covers protected tags.
 - torii-lib: `GitRepo::log_matching(filter, skip, limit)` pages history filtered by
   message or hash prefix, by author, and from any revision (`LogFilter`).
 - torii-lib: `GitRepo::commit_detail(id)` returns a commit's full message, committer,

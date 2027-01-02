@@ -32,10 +32,18 @@ pub(crate) enum TagCommands {
     /// List all tags
     List,
 
-    /// Delete a tag
+    /// Delete a tag, locally or on a remote
     Delete {
         /// Tag name to delete
         name: String,
+
+        /// Delete it on this remote instead (e.g. `origin`). The local tag stays.
+        #[arg(long)]
+        remote: Option<String>,
+
+        /// Skip the confirmation prompt for `--remote`.
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 
     /// Push tags to remote
@@ -113,7 +121,32 @@ pub(crate) fn run(action: &TagCommands) -> Result<()> {
         TagCommands::List => {
             repo.list_tags()?;
         }
-        TagCommands::Delete { name } => {
+        TagCommands::Delete {
+            name,
+            remote: Some(remote),
+            yes,
+        } => {
+            if !*yes {
+                print!("Delete tag {} on remote {}? [y/N] ", name, remote);
+                use std::io::Write;
+                std::io::stdout().flush()?;
+                let mut input = String::new();
+                std::io::stdin().read_line(&mut input)?;
+                if !input.trim().eq_ignore_ascii_case("y") {
+                    println!("❌ Cancelled.");
+                    return Ok(());
+                }
+            }
+            match crate::pr::detect_platform_from_remote_named(".", remote) {
+                Some((platform, owner, repo_name)) if platform == "gitlab" => {
+                    crate::release::get_release_client(&platform)?
+                        .delete_tag(&owner, &repo_name, name)?;
+                }
+                _ => repo.delete_remote_tag(remote, name)?,
+            }
+            println!("✅ Tag deleted on {}: {}", remote, name);
+        }
+        TagCommands::Delete { name, .. } => {
             repo.delete_tag(name)?;
             println!("✅ Tag deleted: {}", name);
         }
