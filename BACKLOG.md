@@ -51,6 +51,11 @@ torii sync                                      # -> reproduces
 
 Found: 2026-08-08.
 
+Update 2027-01-02: the builds moved back to gitlab.com's shared runners, and
+both release pipelines can now be started by hand for an existing tag. This
+closes once v0.18.0 has its release and binaries. The diagnosis below is
+kept as history; registering a self-hosted runner is no longer needed.
+
 The `release` job in `.gitlab-ci.yml` uploads the three binaries to the
 Generic Package Registry and then creates the GitLab release. Neither has
 happened since `v0.7.15` (25-05-2026), while tags run to `v0.13.0`.

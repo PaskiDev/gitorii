@@ -7,6 +7,20 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       # Pre-release: v1.2.3-rc.1, v1.2.3-beta.2, v1.2.3-alpha.5
       - 'v[0-9]+.[0-9]+.[0-9]+-[a-z]+.[0-9]+'
+  # Backfill: publish a tag whose own run failed. A tag push always runs the
+  # workflow of the tagged commit, so a fix here never reaches an old tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish (v1.2.3)'
+        required: true
+        type: string
+
+# The repository only allows actions owned by PaskiDev, created by GitHub or
+# verified in the Marketplace. One action outside that list stops the whole
+# run with startup_failure, so these jobs use the preinstalled gh and rustup.
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   release:
@@ -18,32 +32,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Detect prerelease
-        id: prerelease
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" =~ -(rc|beta|alpha)\. ]]; then
-            echo "value=true" >> $GITHUB_OUTPUT
-          else
-            echo "value=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Extract changelog for this version
-        id: changelog
-        run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          NOTES=$(awk "/^## \[${TAG}\]/{found=1; next} found && /^## \[/{exit} found{print}" CHANGELOG.md)
-          echo "notes<<EOF" >> $GITHUB_OUTPUT
-          echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-
+      # Notes come from the checked-out CHANGELOG.md, which on a backfill is
+      # the one on the branch the workflow was started from.
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: "Torii ${{ github.ref_name }}"
-          body: ${{ steps.changelog.outputs.notes }}
-          draft: false
-          prerelease: ${{ steps.prerelease.outputs.value }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists, skipping."
+            exit 0
+          fi
+          awk -v h="## [${RELEASE_TAG#v}]" 'index($0, h) == 1 {found=1; next} found && /^## \[/ {exit} found' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          args=()
+          if [[ "$RELEASE_TAG" =~ -(rc|beta|alpha)\. ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag --title "Torii $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" "${args[@]}"
 
   publish-crates:
     name: Publish to crates.io
@@ -54,15 +58,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
 
       # Auth chain (try OIDC first, fall back to a stored PAT):
       #
       #   1. Trusted Publisher / OIDC via rust-lang/crates-io-auth-action.
-      #      Sets CARGO_REGISTRY_TOKEN in the job env when crates.io
-      #      recognises this repo+workflow as a trusted publisher.
+      #      Returns a short-lived token as the step output `token` when
+      #      crates.io recognises this repo+workflow as a trusted publisher.
       #      Configure at:
       #        https://crates.io/me  →  Trusted Publishers
       #        Repository:        PaskiDev/gitorii
@@ -83,13 +91,19 @@ jobs:
         # uses the exact dep graph that compiled locally. Extra stack
         # and reduced parallelism mirror the README "Known issue"
         # workarounds for the codegen-pressure path.
-        run: cargo publish --locked
+        # torii-lib goes first because gitorii depends on it. Versions that
+        # are already on crates.io are skipped.
+        run: |
+          for crate in torii-lib gitorii; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -A 'release-workflow' "https://crates.io/api/v1/crates/$crate/${RELEASE_TAG#v}")
+            case "$code" in
+              200) echo "$crate ${RELEASE_TAG#v} already published, skipping." ;;
+              404) cargo publish --locked -p "$crate" ;;
+              *) echo "crates.io answered $code for $crate"; exit 1 ;;
+            esac
+          done
         env:
-          # OIDC action exports CARGO_REGISTRY_TOKEN itself when it
-          # succeeds; this line keeps the secret fallback live for jobs
-          # where OIDC failed or isn't configured. `||` here is GitHub
-          # Actions' literal-OR, which yields the secret when the env
-          # var is empty/unset.
-          CARGO_REGISTRY_TOKEN: ${{ env.CARGO_REGISTRY_TOKEN || secrets.CARGO_REGISTRY_TOKEN }}
+          # Empty when OIDC failed or isn't configured: use the secret then.
+          CARGO_REGISTRY_TOKEN: ${{ steps.oidc.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
           RUST_MIN_STACK: "16777216"
           CARGO_BUILD_JOBS: "2"
